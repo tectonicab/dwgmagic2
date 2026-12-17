@@ -44,7 +44,8 @@
 ;;; each sheet before the merge stage, when the fix_spot_elevations setting
 ;;; is enabled. See dwgmagic/templates/sheet_script_template.tmpl.
 
-(defun c:MCPFIXSPOT (/ ss n i en ed txt marker mlen pos already newtxt fixed)
+(defun c:MCPFIXSPOT (/ ss n i en ed marker mlen newed changed item code txt pos already newtxt fixed)
+  (vl-load-com)
   (setq marker "\\U+0433.\\U+0440.\\U+043D.") ; "г.р.н." as stored inside MTEXT
   (setq mlen (strlen marker))
   (setq fixed 0)
@@ -56,22 +57,37 @@
       (while (< i n)
         (setq en (ssname ss i))
         (setq ed (entget en))
-        (setq txt (cdr (assoc 1 ed)))
-        (if txt
-          (progn
-            (setq pos (vl-string-search marker txt))
-            (if pos
-              (progn
-                (setq already (substr txt (+ pos mlen 1) 2))
-                (if (/= already "\\P")
-                  (progn
-                    (setq newtxt (strcat (substr txt 1 (+ pos mlen)) "\\P" (substr txt (+ pos mlen 1))))
-                    (entmod (subst (cons 1 newtxt) (assoc 1 ed) ed))
-                    (setq fixed (1+ fixed))
+        (setq newed nil)
+        (setq changed nil)
+        ;; Check both DXF 3 (overflow chunks on long MTEXT) and DXF 1 (final chunk).
+        (foreach item ed
+          (setq code (car item))
+          (if (or (= code 1) (= code 3))
+            (progn
+              (setq txt (cdr item))
+              (setq pos (if txt (vl-string-search marker txt) nil))
+              (if pos
+                (progn
+                  (setq already (substr txt (+ pos mlen 1) 2))
+                  (if (/= already "\\P")
+                    (progn
+                      (setq newtxt (strcat (substr txt 1 (+ pos mlen)) "\\P" (substr txt (+ pos mlen 1))))
+                      (setq newed (cons (cons code newtxt) newed))
+                      (setq changed T)
+                    )
+                    (setq newed (cons item newed))
                   )
                 )
+                (setq newed (cons item newed))
               )
             )
+            (setq newed (cons item newed))
+          )
+        )
+        (if changed
+          (progn
+            (entmod (reverse newed))
+            (setq fixed (1+ fixed))
           )
         )
         (setq i (1+ i))

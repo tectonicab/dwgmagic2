@@ -10,44 +10,48 @@ the script generator both consume it so the rules cannot drift apart.
 """
 from __future__ import annotations
 
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Sequence
 
 VIEW_MARKER = "-View-"
 RVT_MARKER = "-rvt-"
+_VIEW_MARKER_RE = re.compile(re.escape(VIEW_MARKER), re.IGNORECASE)
 
 
 @dataclass(slots=True)
 class ProjectFiles:
     """Result of classifying a project's DWG file names."""
 
-    views: List[str] = field(default_factory=list)
-    sheets: List[str] = field(default_factory=list)
-    ignored: List[str] = field(default_factory=list)
+    views: list[str] = field(default_factory=list)
+    sheets: list[str] = field(default_factory=list)
+    ignored: list[str] = field(default_factory=list)
     #: Views whose name does not begin with any known sheet name.
-    orphan_views: List[str] = field(default_factory=list)
+    orphan_views: list[str] = field(default_factory=list)
 
     @property
-    def sheet_views_lookup(self) -> Dict[str, List[str]]:
-        lookup: Dict[str, List[str]] = {}
+    def sheet_views_lookup(self) -> dict[str, list[str]]:
+        lookup: dict[str, list[str]] = {}
+        marker_lower = VIEW_MARKER.lower()
         for sheet in self.sheets:
             stem = Path(sheet).stem
+            prefix = f"{stem.lower()}{marker_lower}"
             lookup[stem] = [
-                view for view in self.views if view.startswith(f"{stem}{VIEW_MARKER}")
+                view for view in self.views if view.lower().startswith(prefix)
             ]
         return lookup
 
     @property
-    def structured_sheets(self) -> List[Dict[str, object]]:
-        structured: List[Dict[str, object]] = []
+    def structured_sheets(self) -> list[dict[str, object]]:
+        structured: list[dict[str, object]] = []
         for sheet_stem, views in self.sheet_views_lookup.items():
             structured.append(
                 {
                     "sheetName": sheet_stem,
                     "viewsOnSheet": [
                         {
-                            "viewIndx": Path(view).stem.split(VIEW_MARKER)[-1],
+                            "viewIndx": _VIEW_MARKER_RE.split(Path(view).stem)[-1],
                             "name": Path(view).stem,
                         }
                         for view in views
@@ -69,21 +73,25 @@ def classify_dwg_files(dwg_files: Sequence[str]) -> ProjectFiles:
     """Split DWG file names into views, sheets, and ignored files."""
 
     result = ProjectFiles()
+    rvt_lower = RVT_MARKER.lower()
+    view_lower = VIEW_MARKER.lower()
     for name in dwg_files:
-        if not name.lower().endswith(".dwg"):
+        lower = name.lower()
+        if not lower.endswith(".dwg"):
             result.ignored.append(name)
             continue
-        if RVT_MARKER in name:
+        if rvt_lower in lower:
             result.ignored.append(name)
             continue
-        if VIEW_MARKER in name:
+        if view_lower in lower:
             result.views.append(name)
         else:
             result.sheets.append(name)
 
-    sheet_stems = [Path(sheet).stem for sheet in result.sheets]
+    sheet_prefixes = [f"{Path(sheet).stem.lower()}{view_lower}" for sheet in result.sheets]
     for view in result.views:
-        if not any(view.startswith(f"{stem}{VIEW_MARKER}") for stem in sheet_stems):
+        view_name_lower = view.lower()
+        if not any(view_name_lower.startswith(prefix) for prefix in sheet_prefixes):
             result.orphan_views.append(view)
     return result
 

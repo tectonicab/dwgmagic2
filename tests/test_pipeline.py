@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from jinja2 import Environment, DictLoader
+from jinja2 import DictLoader, Environment
 
 from dwgmagic.core.context import ProjectConfig, ProjectContext
 from dwgmagic.core.pipeline import PipelineRunner, PipelineStage

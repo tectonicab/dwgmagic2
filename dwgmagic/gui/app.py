@@ -7,6 +7,7 @@ the wiring between those views and the pipeline, and the event pump.
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
 import queue
@@ -14,9 +15,9 @@ import threading
 import time
 import tkinter as tk
 import webbrowser
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from tkinter import filedialog, messagebox
-from typing import Callable, Iterable, Mapping, Optional, Sequence
 
 import customtkinter as ctk
 
@@ -65,7 +66,7 @@ _AUTOCAD_WEIGHT = 0.85
 class QueueLogHandler(logging.Handler):
     """Logging handler that forwards formatted records to the GUI queue."""
 
-    def __init__(self, event_queue: "queue.Queue[ProgressEvent]") -> None:
+    def __init__(self, event_queue: queue.Queue[ProgressEvent]) -> None:
         super().__init__()
         self.event_queue = event_queue
 
@@ -140,7 +141,7 @@ class GuiApplication(_RootWindow):
         self.gui_state = GuiState.load()
         ctk.set_appearance_mode(self.gui_state.appearance)
 
-        self.event_queue: "queue.Queue[ProgressEvent]" = queue.Queue()
+        self.event_queue: queue.Queue[ProgressEvent] = queue.Queue()
         self.log_handler = QueueLogHandler(self.event_queue)
         self.log_handler.setLevel(logging.DEBUG)
         self.log_handler.setFormatter(
@@ -172,6 +173,7 @@ class GuiApplication(_RootWindow):
         self._preflight_cache: dict[tuple, dict] = {}
         self._trusted_fix_target: Path = APP_ROOT
         self.cpu_count = os.cpu_count() or 4
+        self._options_window: ctk.CTkToplevel | None = None
 
         self.title(f"DWGMAGIC v{dwgmagic.__version__}")
         self.geometry(self.gui_state.geometry)
@@ -295,9 +297,9 @@ class GuiApplication(_RootWindow):
             text="Update available",
             width=150,
             height=28,
-            fg_color=theme.color("warning"),
-            hover_color=theme.color("warning.hover"),
-            command=self._apply_update,
+            fg_color=theme.pair("warning"),
+            hover_color=theme.pair("warning.hover"),
+            command=self._show_update_dialog,
         )
         self.appearance_menu = ctk.CTkOptionMenu(
             footer, values=["System", "Light", "Dark"], width=110,
@@ -364,7 +366,11 @@ class GuiApplication(_RootWindow):
         self.gui_state.appearance = mode
         self.gui_state.save()
         # get_appearance_mode() resolves "System"; restyle after the switch.
-        self.after(50, self.work_view.apply_theme)
+        self.after(50, self._apply_non_ctk_theme)
+
+    def _apply_non_ctk_theme(self) -> None:
+        self.work_view.apply_theme()
+        self.logs_view.apply_theme()
 
     # -- project loading ---------------------------------------------------
     def _choose_project(self) -> None:
@@ -404,16 +410,40 @@ class GuiApplication(_RootWindow):
             return True
         return False
 
+    def _apply_gui_overrides(self, settings: Settings) -> Settings:
+        """Apply persisted GUI option overrides onto a loaded Settings object."""
+
+        updates: dict[str, object] = {}
+        state = self.gui_state
+        if state.max_workers is not None:
+            updates["max_workers"] = max(1, min(state.max_workers, self.cpu_count))
+        if state.fix_spot_elevations is not None:
+            updates["fix_spot_elevations"] = state.fix_spot_elevations
+        if state.xref_xplode_toggle is not None:
+            updates["xref_xplode_toggle"] = state.xref_xplode_toggle
+        if state.continue_on_error is not None:
+            updates["continue_on_error"] = state.continue_on_error
+        if state.job_timeout is not None:
+            updates["job_timeout"] = state.job_timeout
+        if state.autocad_executable is not None:
+            updates["autocad_executable"] = Path(state.autocad_executable)
+        return dataclasses.replace(settings, **updates) if updates else settings
+
     def _load_project(self, project_root: Path) -> None:
         if not project_root.exists():
             raise FileNotFoundError(project_root)
 
-        settings = self.settings_loader(project_root)
+        base_settings = self.settings_loader(project_root)
+        settings = self._apply_gui_overrides(base_settings)
         environment = self.environment_builder(settings)
         logger_factory = self.logger_factory_builder(settings).with_handlers(self.log_handler)
         runner = self.runner_factory(settings)
         coordinator = self.coordinator_factory(runner)
 
+        if self.logger_factory is not None:
+            self.logger_factory.close()
+
+        self._base_settings = base_settings
         self.current_settings = settings
         self.environment = environment
         self.logger_factory = logger_factory
@@ -480,19 +510,12 @@ class GuiApplication(_RootWindow):
         self._shown_plan_signature = self._signature_of(plan)
         inspection = inspect_project(self.project_root)
         classified = classify_dwg_files(inspection.dwg_names)
-        orphans = [
-            view
-            for view in classified.views
-            if not any(
-                view in views for views in classified.sheet_views_lookup.values()
-            )
-        ]
         self.project_bar.set_content(
             dwg=len(inspection.dwg_names),
             sheets=len(classified.sheets),
             views=len(classified.views),
             ignored=classified.ignored,
-            orphans=orphans,
+            orphans=classified.orphan_views,
             mode=inspection.mode,
         )
         self.run_panel.show_plan(plan)
@@ -531,9 +554,9 @@ class GuiApplication(_RootWindow):
         """
 
         try:
-            settings = self.settings_loader(APP_ROOT)
+            settings = self._apply_gui_overrides(self.settings_loader(APP_ROOT))
         except Exception:  # noqa: BLE001 - fall back rather than block startup
-            settings = Settings(project_root=APP_ROOT)
+            settings = self._apply_gui_overrides(Settings(project_root=APP_ROOT))
         self._run_preflight(settings)
 
     def _run_project_checks(self, settings: Settings) -> None:
@@ -680,8 +703,9 @@ class GuiApplication(_RootWindow):
     def _default_workers(self) -> int:
         """Configured parallelism (config/env), else the machine default."""
 
-        if self.current_settings is not None:
-            return self.current_settings.max_workers
+        base = getattr(self, "_base_settings", None) or self.current_settings
+        if base is not None:
+            return base.max_workers
         return default_max_workers()
 
     def _effective_workers(self) -> int:
@@ -728,8 +752,10 @@ class GuiApplication(_RootWindow):
             if results is not None:
                 try:
                     run_id = self.logger_factory.run_id if self.logger_factory else None
-                    manifest_path = write_manifest(self.context, results, run_id=run_id)
                     manifest = build_manifest(self.context, results)
+                    manifest_path = write_manifest(
+                        self.context, results, run_id=run_id, manifest=manifest
+                    )
                 except Exception:  # noqa: BLE001 - a bad summary must not mask the run
                     manifest = None
                 for line in self._safe_summary(results):
@@ -970,12 +996,12 @@ class GuiApplication(_RootWindow):
         self.run_panel.set_progress(min(1.0, fraction), detail)
 
     # -- helpers -----------------------------------------------------------
-    def _logs_dir(self) -> Optional[Path]:
+    def _logs_dir(self) -> Path | None:
         if self.current_settings is None:
             return None
         return self.current_settings.project_root / self.current_settings.log_dir
 
-    def _job_log_path(self, job_name: str) -> Optional[Path]:
+    def _job_log_path(self, job_name: str) -> Path | None:
         reported = self._job_logs.get(job_name)
         if reported is not None and reported.exists():
             return reported
@@ -991,7 +1017,7 @@ class GuiApplication(_RootWindow):
         matches = sorted((logs / "jobs").glob(f"*{stem}*.out.txt")) if (logs / "jobs").exists() else []
         return matches[0] if matches else None
 
-    def _run_log_path(self) -> Optional[Path]:
+    def _run_log_path(self) -> Path | None:
         logs = self._logs_dir()
         if logs is None or not logs.exists():
             return None
@@ -1032,48 +1058,207 @@ class GuiApplication(_RootWindow):
     def _show_options(self) -> None:
         """Per-run options. Persisted per machine in GuiState."""
 
+        if self._options_window is not None and self._options_window.winfo_exists():
+            self._options_window.lift()
+            self._options_window.focus_set()
+            return
+
+        base = getattr(self, "_base_settings", None) or self.current_settings or Settings(project_root=APP_ROOT)
+        effective = self.current_settings or self._apply_gui_overrides(base)
+
         window = ctk.CTkToplevel(self)
         window.title("Options")
-        window.geometry("340x200")
+        window.geometry("460x440")
+        window.resizable(False, False)
         window.transient(self)
+        window.grab_set()
+        self._options_window = window
 
+        def _close() -> None:
+            self._options_window = None
+            window.destroy()
+
+        window.protocol("WM_DELETE_WINDOW", _close)
+
+        body = ctk.CTkFrame(window, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=18, pady=14)
+        body.grid_columnconfigure(0, weight=1)
+
+        # Parallel workers
         ctk.CTkLabel(
-            window, text="Parallel AutoCAD jobs", font=ctk.CTkFont(size=12, weight="bold")
-        ).pack(anchor="w", padx=16, pady=(16, 4))
+            body, text="Parallel AutoCAD jobs", font=ctk.CTkFont(size=12, weight="bold")
+        ).pack(anchor="w", pady=(0, 4))
+        worker_row = ctk.CTkFrame(body, fg_color="transparent")
+        worker_row.pack(fill="x", pady=(0, 10))
         menu = ctk.CTkOptionMenu(
-            window, values=[str(i) for i in range(1, self.cpu_count + 1)], width=100
+            worker_row, values=[str(i) for i in range(1, self.cpu_count + 1)], width=100
         )
         default_workers = max(1, min(self._default_workers(), self.cpu_count))
         menu.set(str(self._effective_workers()))
-        menu.pack(anchor="w", padx=16)
+        menu.pack(side="left")
         ctk.CTkLabel(
-            window,
+            worker_row,
             text=f"{self.cpu_count} CPUs available · default {default_workers}",
-            font=ctk.CTkFont(size=10),
-            text_color=theme.color("text.muted"),
-        ).pack(anchor="w", padx=16, pady=(2, 12))
+            font=ctk.CTkFont(size=11),
+            text_color=theme.pair("text.muted"),
+        ).pack(side="left", padx=(10, 0))
+
+        # Toggles
+        fix_spot_var = tk.BooleanVar(value=effective.fix_spot_elevations)
+        ctk.CTkCheckBox(
+            body,
+            text="Fix spot elevations (FixSpotElevations.lsp)",
+            variable=fix_spot_var,
+        ).pack(anchor="w", pady=4)
+
+        xref_xplode_var = tk.BooleanVar(value=effective.xref_xplode_toggle)
+        ctk.CTkCheckBox(
+            body,
+            text="Explode bound xrefs with tecBXT",
+            variable=xref_xplode_var,
+        ).pack(anchor="w", pady=4)
+
+        continue_var = tk.BooleanVar(value=effective.continue_on_error)
+        ctk.CTkCheckBox(
+            body,
+            text="Continue on error (keep running remaining jobs)",
+            variable=continue_var,
+        ).pack(anchor="w", pady=(4, 12))
+
+        # Job timeout
+        ctk.CTkLabel(
+            body, text="Per-job timeout (seconds)", font=ctk.CTkFont(size=12, weight="bold")
+        ).pack(anchor="w", pady=(0, 4))
+        timeout_entry = ctk.CTkEntry(body, width=140)
+        timeout_entry.insert(0, str(int(effective.job_timeout)))
+        timeout_entry.pack(anchor="w", pady=(0, 12))
+
+        # Custom AutoCAD path
+        ctk.CTkLabel(
+            body,
+            text="AutoCAD console override (optional)",
+            font=ctk.CTkFont(size=12, weight="bold"),
+        ).pack(anchor="w", pady=(0, 4))
+        acad_row = ctk.CTkFrame(body, fg_color="transparent")
+        acad_row.pack(fill="x", pady=(0, 4))
+        acad_entry = ctk.CTkEntry(acad_row, placeholder_text="Auto-detect accoreconsole.exe")
+        if effective.autocad_executable:
+            acad_entry.insert(0, str(effective.autocad_executable))
+        acad_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+
+        def _browse_acad() -> None:
+            chosen = filedialog.askopenfilename(
+                parent=window,
+                title="Select accoreconsole.exe",
+                filetypes=[("AutoCAD Console", "accoreconsole.exe"), ("Executables", "*.exe"), ("All files", "*.*")],
+            )
+            if chosen:
+                acad_entry.delete(0, tk.END)
+                acad_entry.insert(0, chosen)
+
+        ctk.CTkButton(acad_row, text="Browse…", width=80, command=_browse_acad).pack(side="left")
+
+        def _reset_defaults() -> None:
+            menu.set(str(default_workers))
+            fix_spot_var.set(base.fix_spot_elevations)
+            xref_xplode_var.set(base.xref_xplode_toggle)
+            continue_var.set(base.continue_on_error)
+            timeout_entry.delete(0, tk.END)
+            timeout_entry.insert(0, str(int(base.job_timeout)))
+            acad_entry.delete(0, tk.END)
+            if base.autocad_executable:
+                acad_entry.insert(0, str(base.autocad_executable))
 
         def _save() -> None:
             try:
                 workers = max(1, min(int(menu.get()), self.cpu_count))
             except ValueError:
                 workers = default_workers
-            # None keeps following the configured/machine default.
-            self.gui_state.max_workers = None if workers == default_workers else workers
-            self.gui_state.save()
-            window.destroy()
+            try:
+                timeout_val = float(timeout_entry.get().strip())
+                if timeout_val <= 0:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror(
+                    "Invalid timeout",
+                    "Per-job timeout must be a positive number of seconds.",
+                    parent=window,
+                )
+                return
 
-        ctk.CTkButton(window, text="Save", command=_save, width=100).pack(anchor="e", padx=16)
+            acad_text = acad_entry.get().strip()
+            base_acad = str(base.autocad_executable) if base.autocad_executable else ""
+
+            self.gui_state.max_workers = None if workers == default_workers else workers
+            self.gui_state.fix_spot_elevations = (
+                None if fix_spot_var.get() == base.fix_spot_elevations else fix_spot_var.get()
+            )
+            self.gui_state.xref_xplode_toggle = (
+                None if xref_xplode_var.get() == base.xref_xplode_toggle else xref_xplode_var.get()
+            )
+            self.gui_state.continue_on_error = (
+                None if continue_var.get() == base.continue_on_error else continue_var.get()
+            )
+            self.gui_state.job_timeout = (
+                None if timeout_val == float(base.job_timeout) else timeout_val
+            )
+            self.gui_state.autocad_executable = (
+                None if acad_text == base_acad else (acad_text or None)
+            )
+            self.gui_state.save()
+            self._reapply_current_settings()
+            _close()
+
+        footer = ctk.CTkFrame(window, fg_color="transparent")
+        footer.pack(fill="x", padx=18, pady=(0, 14))
+        ctk.CTkButton(
+            footer,
+            text="Reset defaults",
+            width=110,
+            fg_color="transparent",
+            border_width=1,
+            border_color=theme.pair("border"),
+            text_color=theme.pair("text"),
+            hover_color=theme.pair("surface.sunken"),
+            command=_reset_defaults,
+        ).pack(side="left")
+        ctk.CTkButton(footer, text="Save", command=_save, width=90).pack(side="right")
+        ctk.CTkButton(
+            footer,
+            text="Cancel",
+            width=80,
+            fg_color="transparent",
+            border_width=1,
+            border_color=theme.pair("border"),
+            text_color=theme.pair("text"),
+            hover_color=theme.pair("surface.sunken"),
+            command=_close,
+        ).pack(side="right", padx=(0, 8))
+
+    def _reapply_current_settings(self) -> None:
+        """Rebuild runner/stages when GUI options change for the open project."""
+
+        if self.current_settings is None or self.project_root is None:
+            self._recheck_preflight()
+            return
+        old_fp = self._settings_fingerprint(self.current_settings)
+        base = getattr(self, "_base_settings", None) or self.current_settings
+        settings = self._apply_gui_overrides(base)
+        self.current_settings = settings
+        if self.environment is not None and self.logger_factory is not None:
+            self.runner = self.runner_factory(settings)
+            self.coordinator = self.coordinator_factory(self.runner)
+            self.stages = build_default_stages(
+                self.environment, self.logger_factory, self.runner, self.coordinator
+            )
+            self.stage_names = [stage.name for stage in self.stages]
+            self.pipeline = PipelineRunner.from_iterable(self.stages)
+        if self._settings_fingerprint(settings) != old_fp:
+            self._recheck_preflight()
 
     def _focus_job(self, job_name: str) -> None:
         self.tabview.set("Work")
-        node = f"job:{job_name}"
-        try:
-            if self.work_view.tree.exists(node):
-                self.work_view.tree.selection_set(node)
-                self.work_view.tree.see(node)
-        except tk.TclError:  # pragma: no cover
-            pass
+        self.work_view.focus_job(job_name)
 
     def _append_log(self, message: str, *, level: str = "info", error: bool = False) -> None:
         if error:
@@ -1119,6 +1304,7 @@ class GuiApplication(_RootWindow):
                             "latest": info.latest,
                             "current": info.current,
                             "url": info.url,
+                            "notes": info.notes,
                             "package_url": info.package_url,
                             "package_sha256": info.package_sha256,
                         },
@@ -1126,6 +1312,83 @@ class GuiApplication(_RootWindow):
                 )
 
         threading.Thread(target=_check, daemon=True).start()
+
+    def _show_update_dialog(self) -> None:
+        """Show version diff and release notes before launching the updater."""
+
+        if self._running:
+            messagebox.showwarning(
+                "Pipeline Running", "Finish or cancel the current run before updating."
+            )
+            return
+        info = self._update_info or {}
+        latest = info.get("latest", "?")
+        current = info.get("current", dwgmagic.__version__)
+        notes = str(info.get("notes") or "").strip() or "No release notes provided."
+        package_url = info.get("package_url")
+        release_url = info.get("url", "https://github.com/tectonicab/dwgmagic2/releases")
+
+        dialog = ctk.CTkToplevel(self)
+        dialog.title(f"Update to v{latest}")
+        dialog.geometry("500x380")
+        dialog.transient(self)
+        dialog.grab_set()
+
+        ctk.CTkLabel(
+            dialog,
+            text=f"DWGMAGIC v{current} → v{latest}",
+            font=ctk.CTkFont(size=15, weight="bold"),
+            anchor="w",
+        ).pack(fill="x", padx=18, pady=(16, 4))
+        ctk.CTkLabel(
+            dialog,
+            text="Release notes:",
+            font=ctk.CTkFont(size=11),
+            text_color=theme.pair("text.muted"),
+            anchor="w",
+        ).pack(fill="x", padx=18, pady=(0, 6))
+
+        box = ctk.CTkTextbox(dialog, wrap="word", font=("Segoe UI", 11))
+        box.pack(fill="both", expand=True, padx=18, pady=(0, 12))
+        box.insert("1.0", notes)
+        box.configure(state="disabled")
+
+        def _confirm() -> None:
+            dialog.destroy()
+            self._apply_update()
+
+        footer = ctk.CTkFrame(dialog, fg_color="transparent")
+        footer.pack(fill="x", padx=18, pady=(0, 14))
+        ctk.CTkButton(
+            footer,
+            text="View on GitHub",
+            width=120,
+            fg_color="transparent",
+            border_width=1,
+            border_color=theme.pair("border"),
+            text_color=theme.pair("text"),
+            hover_color=theme.pair("surface.sunken"),
+            command=lambda: webbrowser.open(release_url),
+        ).pack(side="left")
+        ctk.CTkButton(
+            footer,
+            text="Install update" if package_url else "Open download",
+            width=120,
+            fg_color=theme.pair("success"),
+            hover_color=theme.pair("success.hover"),
+            command=_confirm,
+        ).pack(side="right")
+        ctk.CTkButton(
+            footer,
+            text="Cancel",
+            width=80,
+            fg_color="transparent",
+            border_width=1,
+            border_color=theme.pair("border"),
+            text_color=theme.pair("text"),
+            hover_color=theme.pair("surface.sunken"),
+            command=dialog.destroy,
+        ).pack(side="right", padx=(0, 8))
 
     def _apply_update(self) -> None:
         if self._running:

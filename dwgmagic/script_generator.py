@@ -6,7 +6,6 @@ import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Optional
 
 from jinja2 import Environment, TemplateNotFound
 
@@ -32,7 +31,7 @@ def execution_scripts_dir(project_root: Path) -> Path:
     return Path(tempfile.gettempdir()) / "dwgmagic2" / f"{project_root.name}_{digest}"
 
 
-def _short_path(path: Path) -> Optional[str]:
+def _short_path(path: Path) -> str | None:
     """Windows 8.3 short form of an existing path, or None when unavailable."""
 
     try:
@@ -50,7 +49,7 @@ def _short_path(path: Path) -> Optional[str]:
     return buffer.value
 
 
-def script_path_text(path: Path, encoding: str) -> str:
+def script_path_text(path: Path, encoding: str, *, posix: bool = True) -> str:
     """``path`` as it must be written into a script in ``encoding``.
 
     AutoCAD scripts are written in a legacy codepage (cp1251 by default). The
@@ -62,7 +61,7 @@ def script_path_text(path: Path, encoding: str) -> str:
     writing the script raises a clear encoding error.
     """
 
-    text = path.as_posix()
+    text = path.as_posix() if posix else str(path)
     try:
         text.encode(encoding)
         return text
@@ -70,7 +69,7 @@ def script_path_text(path: Path, encoding: str) -> str:
         pass
     short = _short_path(path)
     if short:
-        short_text = short.replace("\\", "/")
+        short_text = short.replace("\\", "/") if posix else short
         try:
             short_text.encode(encoding)
             return short_text
@@ -83,7 +82,7 @@ def script_path_text(path: Path, encoding: str) -> str:
 class ScriptGenerator:
     environment: Environment
 
-    def generate_all(self, context: ProjectContext, logger) -> Dict[str, Path]:
+    def generate_all(self, context: ProjectContext, logger) -> dict[str, Path]:
         project_root = context.project_root
         scripts_dir = project_root / "scripts"
         scripts_dir.mkdir(exist_ok=True)
@@ -97,7 +96,18 @@ class ScriptGenerator:
         context.set("structured_sheets", structured_sheets)
         context.set("sheet_views_lookup", sheet_views_lookup)
 
-        artifacts: Dict[str, Path] = {}
+        if context.settings.fix_spot_elevations and sheet_files:
+            lisp_path = context.settings.tectonica_path / "FixSpotElevations.lsp"
+            if not lisp_path.is_file():
+                raise ScriptGenerationError(
+                    f"FixSpotElevations.lsp not found at {lisp_path}",
+                    hint=(
+                        "Ensure FixSpotElevations.lsp is placed alongside tectonica.dll, "
+                        "or disable fix_spot_elevations."
+                    ),
+                )
+
+        artifacts: dict[str, Path] = {}
         artifacts["project_script"] = self._render(
             "templates/project_script_template.tmpl",
             scripts_dir / "DWGMAGIC.scr",
@@ -205,7 +215,9 @@ class ScriptGenerator:
             # Scripts address their outputs absolutely. Windows cannot give a
             # process a UNC working directory, so a relative path in a script
             # silently resolves outside a project that lives on a network share.
-            project_path=str(context.project_root),
+            project_path=script_path_text(
+                context.project_root, context.settings.script_encoding, posix=False
+            ),
             xrefXplodeToggle=context.settings.xref_xplode_toggle,
             **kwargs,
         )

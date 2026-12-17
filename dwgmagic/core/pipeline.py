@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Iterable, List, Optional, Protocol, Sequence
+from typing import Protocol
 
 from .context import ProjectContext, StageResult
 
@@ -32,10 +33,10 @@ class PipelineRunner:
         self,
         context: ProjectContext,
         *,
-        listener: Optional["PipelineListener"] = None,
-    ) -> List[StageResult]:
-        results: List[StageResult] = []
-        cancel_event: Optional[threading.Event] = context.get(CANCEL_EVENT_KEY)
+        listener: PipelineListener | None = None,
+    ) -> list[StageResult]:
+        results: list[StageResult] = []
+        cancel_event: threading.Event | None = context.get(CANCEL_EVENT_KEY)
         for stage in self.stages:
             if cancel_event is not None and cancel_event.is_set():
                 results.append(
@@ -59,7 +60,7 @@ class PipelineRunner:
         return results
 
     @classmethod
-    def from_iterable(cls, stages: Iterable[PipelineStage]) -> "PipelineRunner":
+    def from_iterable(cls, stages: Iterable[PipelineStage]) -> PipelineRunner:
         return cls(tuple(stages))
 
 

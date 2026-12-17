@@ -5,13 +5,16 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
-from typing import List, Optional, Set, Tuple
+from typing import TYPE_CHECKING
 
 from dwgmagic.errors import TrustedFolderError
 from dwgmagic.settings import Settings
 
+if TYPE_CHECKING:
+    from dwgmagic.integrations.autocad import AutoCadResult
 
-def merge_trusted_paths(current: Optional[str], new_path: str) -> Optional[str]:
+
+def merge_trusted_paths(current: str | None, new_path: str) -> str | None:
     """Append ``new_path`` to a TRUSTEDPATHS value; None if already present."""
 
     def _norm(entry: str) -> str:
@@ -24,7 +27,7 @@ def merge_trusted_paths(current: Optional[str], new_path: str) -> Optional[str]:
     return ";".join(entries)
 
 
-def add_trusted_path(path: Path) -> List[str]:
+def add_trusted_path(path: Path) -> list[str]:
     """Append ``path`` to TRUSTEDPATHS of every AutoCAD profile in HKCU.
 
     accoreconsole reads the per-user profile variables, so no elevation is
@@ -35,7 +38,7 @@ def add_trusted_path(path: Path) -> List[str]:
 
     import winreg
 
-    modified: List[str] = []
+    modified: list[str] = []
     found_any_profile = False
     try:
         acad_root = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"SOFTWARE\Autodesk\AutoCAD")
@@ -103,7 +106,7 @@ _CHECK_SCRIPT_NAME = "trusted_folder_check.scr"
 #: stays valid until the DLL, its location or the AutoCAD executable change,
 #: so stage 1 of a run does not cold-start accoreconsole again right after
 #: the GUI's preflight proved the same thing.
-_verified: Set[Tuple[str, str, float]] = set()
+_verified: set[tuple[str, str, float]] = set()
 
 
 def clear_verified_cache() -> None:
@@ -112,7 +115,7 @@ def clear_verified_cache() -> None:
     _verified.clear()
 
 
-def _cache_key(settings: Settings, dll_path: Path) -> Optional[Tuple[str, str, float]]:
+def _cache_key(settings: Settings, dll_path: Path) -> tuple[str, str, float] | None:
     try:
         mtime = dll_path.stat().st_mtime
     except OSError:
@@ -127,7 +130,7 @@ class TrustedFolderChecker:
     configured ``tectonica_path`` instead of a hardcoded location.
     """
 
-    def __init__(self, runner: "AutoCadRunnerProtocol", *, use_cache: bool = True) -> None:
+    def __init__(self, runner: AutoCadRunnerProtocol, *, use_cache: bool = True) -> None:
         self._runner = runner
         self._use_cache = use_cache
 
@@ -214,7 +217,7 @@ class TrustedFolderChecker:
 class AutoCadRunnerProtocol:
     """Protocol subset used for type-checking."""
 
-    def run_script(self, script_path: Path, logger, input_path: Optional[Path] = None) -> "AutoCadResult":  # pragma: no cover - interface
+    def run_script(self, script_path: Path, logger, input_path: Path | None = None) -> AutoCadResult:  # pragma: no cover - interface
         raise NotImplementedError
 
 

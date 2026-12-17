@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+
+from jinja2 import Environment
 
 from dwgmagic.classify import classify_dwg_files
 from dwgmagic.core.pipeline import CANCEL_EVENT_KEY, PipelineStage
@@ -21,7 +23,6 @@ from dwgmagic.logger import LoggerFactory
 from dwgmagic.miscutil import Preprocessor
 from dwgmagic.script_generator import ScriptGenerator, execution_scripts_dir
 from dwgmagic.trusted_folder import TrustedFolderChecker
-from jinja2 import Environment
 
 from .context import ProjectContext, StageResult
 
@@ -137,14 +138,14 @@ class AutoCadStage(PipelineStage):
         logger = self.logger_factory.create("AUTOCAD")
         settings = context.settings
         continue_on_error = settings.continue_on_error
-        results: List[AutoCadResult] = []
+        results: list[AutoCadResult] = []
         # Publish incrementally so manifests/summaries see the jobs that ran
         # even when the stage aborts partway through.
         context.set("autocad_results", results)
         try:
             state = self._build_jobs(context)
             listener = context.get("autocad_listener")
-            cancel_event: Optional[threading.Event] = context.get(CANCEL_EVENT_KEY)
+            cancel_event: threading.Event | None = context.get(CANCEL_EVENT_KEY)
 
             # Every job is known here, before any batch runs. Publishing the
             # whole plan up front is what lets a front-end show a total that
@@ -161,7 +162,7 @@ class AutoCadStage(PipelineStage):
                 if cancel_event is not None and cancel_event.is_set():
                     raise PipelineCancelledError()
 
-            def _run_batch(batch: Sequence[AutoCadJob], label: str) -> List[AutoCadResult]:
+            def _run_batch(batch: Sequence[AutoCadJob], label: str) -> list[AutoCadResult]:
                 if not batch:
                     return []
                 _check_cancelled()
@@ -260,8 +261,8 @@ class AutoCadStage(PipelineStage):
                     ) from exc
 
     @staticmethod
-    def _missing_outputs(batch: Sequence[AutoCadJob]) -> List[Path]:
-        missing: List[Path] = []
+    def _missing_outputs(batch: Sequence[AutoCadJob]) -> list[Path]:
+        missing: list[Path] = []
         for job in batch:
             for output in job.expected_outputs:
                 if not output.exists():
@@ -270,11 +271,11 @@ class AutoCadStage(PipelineStage):
 
     @dataclass(slots=True)
     class StageJobs:
-        view_jobs: Tuple[AutoCadJob, ...]
-        sheet_jobs: Tuple[AutoCadJob, ...]
-        merge_jobs: Tuple[AutoCadJob, ...]
+        view_jobs: tuple[AutoCadJob, ...]
+        sheet_jobs: tuple[AutoCadJob, ...]
+        merge_jobs: tuple[AutoCadJob, ...]
 
-    def _build_jobs(self, context: ProjectContext) -> "AutoCadStage.StageJobs":
+    def _build_jobs(self, context: ProjectContext) -> AutoCadStage.StageJobs:
         project_root = context.project_root
         derevitized = project_root / "derevitized"
         # Run the staged local copies: AutoCAD will not load a script from a
@@ -286,6 +287,15 @@ class AutoCadStage(PipelineStage):
         sheet_files = classified.sheets
         context.set("view_files", view_files)
         context.set("sheet_files", sheet_files)
+
+        if not sheet_files:
+            raise DwgmagicError(
+                f"No sheet DWG files found to process ({classified.summary()})",
+                hint=(
+                    "A project must contain at least one sheet DWG (not just -View- or -rvt- files). "
+                    "Check the exported filenames in the project folder."
+                ),
+            )
 
         view_jobs = tuple(
             AutoCadJob(
@@ -327,7 +337,7 @@ def build_default_stages(
     logger_factory: LoggerFactory,
     runner: AutoCadRunner,
     coordinator: AutoCadCoordinator,
-) -> Tuple[PipelineStage, ...]:
+) -> tuple[PipelineStage, ...]:
     """Construct the default pipeline stages used by both CLI and GUI."""
 
     return (

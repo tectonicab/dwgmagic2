@@ -10,8 +10,9 @@ this panel.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any
 
 import customtkinter as ctk
 
@@ -19,7 +20,7 @@ from dwgmagic.gui import theme
 from dwgmagic.gui.widgets import copy_to_clipboard, open_path, reveal_path
 
 
-def _format_size(size: Optional[int]) -> str:
+def _format_size(size: int | None) -> str:
     if size is None:
         return "missing"
     if size >= 1024 * 1024:
@@ -37,11 +38,11 @@ class ResultPanel(ctk.CTkFrame):
         on_show_job: Callable[[str], None],
         **kwargs,
     ) -> None:
-        super().__init__(master, corner_radius=8, fg_color=theme.color("surface.raised"), **kwargs)
+        super().__init__(master, corner_radius=8, fg_color=theme.pair("surface.raised"), **kwargs)
         self._on_show_job = on_show_job
-        self._manifest: Dict[str, Any] = {}
-        self._manifest_path: Optional[Path] = None
-        self._logs_dir: Optional[Path] = None
+        self._manifest: dict[str, Any] = {}
+        self._manifest_path: Path | None = None
+        self._logs_dir: Path | None = None
         self.grid_columnconfigure(0, weight=1)
 
         self.headline = ctk.CTkLabel(
@@ -66,12 +67,12 @@ class ResultPanel(ctk.CTkFrame):
 
     def show(
         self,
-        manifest: Dict[str, Any],
+        manifest: dict[str, Any],
         *,
-        elapsed: Optional[float] = None,
+        elapsed: float | None = None,
         cancelled: bool = False,
-        manifest_path: Optional[Path] = None,
-        logs_dir: Optional[Path] = None,
+        manifest_path: Path | None = None,
+        logs_dir: Path | None = None,
     ) -> None:
         self.clear()
         self._manifest = manifest
@@ -84,7 +85,7 @@ class ResultPanel(ctk.CTkFrame):
 
         if cancelled:
             self.headline.configure(
-                text="■  Run cancelled", text_color=theme.color("warning")
+                text="■  Run cancelled", text_color=theme.pair("warning")
             )
         elif succeeded:
             duration = f" in {int(elapsed) // 60}:{int(elapsed) % 60:02d}" if elapsed else ""
@@ -92,11 +93,11 @@ class ResultPanel(ctk.CTkFrame):
                 # continue_on_error: the run finished, but not every job did.
                 self.headline.configure(
                     text=f"⚠  Run completed{duration} — {len(failed_jobs)} of {len(jobs)} jobs failed",
-                    text_color=theme.color("warning"),
+                    text_color=theme.pair("warning"),
                 )
             else:
                 self.headline.configure(
-                    text=f"✓  Run completed{duration}", text_color=theme.color("success")
+                    text=f"✓  Run completed{duration}", text_color=theme.pair("success")
                 )
         else:
             if failed_jobs:
@@ -106,7 +107,7 @@ class ResultPanel(ctk.CTkFrame):
                     (s for s in manifest.get("stages") or [] if not s.get("succeeded")), None
                 )
                 text = f"✗  Stage '{stage['name']}' failed" if stage else "✗  Run failed"
-            self.headline.configure(text=text, text_color=theme.color("danger"))
+            self.headline.configure(text=text, text_color=theme.pair("danger"))
 
         if succeeded or not failed_jobs:
             self._render_deliverables(manifest)
@@ -116,7 +117,7 @@ class ResultPanel(ctk.CTkFrame):
         self._render_actions(manifest)
 
     # ----------------------------------------------------------------------
-    def _render_deliverables(self, manifest: Dict[str, Any]) -> None:
+    def _render_deliverables(self, manifest: dict[str, Any]) -> None:
         for entry in manifest.get("deliverables") or []:
             path = Path(str(entry.get("path")))
             exists = bool(entry.get("exists"))
@@ -126,7 +127,7 @@ class ResultPanel(ctk.CTkFrame):
                 row,
                 text=f"{'✓' if exists else '✗'}  {path.name}",
                 font=ctk.CTkFont(size=12),
-                text_color=theme.color("success" if exists else "danger"),
+                text_color=theme.pair("success" if exists else "danger"),
                 anchor="w",
                 width=280,
             ).pack(side="left")
@@ -134,7 +135,7 @@ class ResultPanel(ctk.CTkFrame):
                 row,
                 text=_format_size(entry.get("size_bytes")),
                 font=ctk.CTkFont(size=11),
-                text_color=theme.color("text.muted"),
+                text_color=theme.pair("text.muted"),
                 width=90,
                 anchor="w",
             ).pack(side="left")
@@ -154,7 +155,7 @@ class ResultPanel(ctk.CTkFrame):
                 row,
                 text=f"✗  {name}",
                 font=ctk.CTkFont(size=12),
-                text_color=theme.color("danger"),
+                text_color=theme.pair("danger"),
                 anchor="w",
                 width=280,
             ).pack(side="left")
@@ -162,7 +163,7 @@ class ResultPanel(ctk.CTkFrame):
                 row,
                 text=str(reason)[:80],
                 font=ctk.CTkFont(size=11),
-                text_color=theme.color("text.muted"),
+                text_color=theme.pair("text.muted"),
                 anchor="w",
             ).pack(side="left", padx=(0, 8))
             self._small_button(
@@ -173,11 +174,11 @@ class ResultPanel(ctk.CTkFrame):
                 self.rows,
                 text=f"…and {len(failed_jobs) - 12} more (see the work view)",
                 font=ctk.CTkFont(size=11),
-                text_color=theme.color("text.muted"),
+                text_color=theme.pair("text.muted"),
                 anchor="w",
             ).pack(fill="x", pady=2)
 
-    def _render_actions(self, manifest: Dict[str, Any]) -> None:
+    def _render_actions(self, manifest: dict[str, Any]) -> None:
         if self._logs_dir is not None:
             self._small_button(
                 self.actions, "Open logs folder", lambda: open_path(self._logs_dir)
@@ -199,13 +200,13 @@ class ResultPanel(ctk.CTkFrame):
             width=max(70, 9 * len(text)),
             fg_color="transparent",
             border_width=1,
-            border_color=theme.color("border"),
-            text_color=theme.color("text"),
-            hover_color=theme.color("surface.sunken"),
+            border_color=theme.pair("border"),
+            text_color=theme.pair("text"),
+            hover_color=theme.pair("surface.sunken"),
             font=ctk.CTkFont(size=11),
         )
 
-    def _copy_report(self, manifest: Dict[str, Any]) -> None:
+    def _copy_report(self, manifest: dict[str, Any]) -> None:
         copy_to_clipboard(self, json.dumps(manifest, indent=2, ensure_ascii=False, default=str))
 
 

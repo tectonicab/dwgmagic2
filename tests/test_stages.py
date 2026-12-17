@@ -11,12 +11,12 @@ from dwgmagic.core.stages import (
     ScriptGenerationStage,
     TrustedFolderCheckStage,
 )
+from dwgmagic.errors import ArchiveError
 from dwgmagic.integrations.autocad import AutoCadResult
 from dwgmagic.logger import LoggerFactory
 from dwgmagic.miscutil import Preprocessor, inspect_project
 from dwgmagic.script_generator import ScriptGenerator
 from dwgmagic.settings import Settings
-from dwgmagic.errors import ArchiveError
 from dwgmagic.trusted_folder import PLUGIN_LOADED_MARKER, TrustedFolderChecker
 
 

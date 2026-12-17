@@ -5,9 +5,9 @@ import dataclasses
 import logging
 import os
 import sys
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Mapping, Optional, Sequence, Tuple
 
 try:  # Python 3.11
     import tomllib  # type: ignore[attr-defined]
@@ -51,7 +51,7 @@ _MAX_DEFAULT_WORKERS = 8
 _MEMORY_PER_WORKER = 1024**3
 
 
-def _total_memory_bytes() -> Optional[int]:
+def _total_memory_bytes() -> int | None:
     """Physical memory, or None when it cannot be determined."""
 
     if sys.platform == "win32":
@@ -134,11 +134,11 @@ GITHUB_REPO = "tectonicab/dwgmagic2"
 @dataclass(slots=True)
 class Settings:
     project_root: Path
-    template_roots: Tuple[Path, ...] = field(default_factory=tuple)
+    template_roots: tuple[Path, ...] = field(default_factory=tuple)
     tectonica_path: Path = APP_ROOT
     trusted_folder_script: Path = Path("trustedFolderCheck.scr")
-    autocad_executable: Optional[Path] = None
-    autocad_candidates: Tuple[Path, ...] = DEFAULT_AUTOCAD_CANDIDATES
+    autocad_executable: Path | None = None
+    autocad_candidates: tuple[Path, ...] = DEFAULT_AUTOCAD_CANDIDATES
     verbose: bool = False
     log_dir: Path = Path("logs")
     log_encoding: str = "utf-8"
@@ -158,10 +158,10 @@ class Settings:
     #: Query GitHub for a newer release on GUI startup.
     check_updates: bool = True
 
-    def with_project_root(self, root: Path) -> "Settings":
+    def with_project_root(self, root: Path) -> Settings:
         return dataclasses.replace(self, project_root=root)
 
-    def resolve_template_roots(self) -> Tuple[Path, ...]:
+    def resolve_template_roots(self) -> tuple[Path, ...]:
         if self.template_roots:
             return self.template_roots
 
@@ -173,7 +173,7 @@ class Settings:
         return tuple(candidates)
 
 
-def _read_config_file(path: Path) -> Dict[str, object]:
+def _read_config_file(path: Path) -> dict[str, object]:
     if not path.exists():
         raise FileNotFoundError(path)
 
@@ -194,7 +194,7 @@ def _read_config_file(path: Path) -> Dict[str, object]:
         raise ValueError(f"Unsupported configuration format: {suffix}")
 
 
-def _normalise_sequence(value: object) -> Tuple[Path, ...]:
+def _normalise_sequence(value: object) -> tuple[Path, ...]:
     if value is None:
         return tuple()
     if isinstance(value, (str, Path)):
@@ -218,23 +218,28 @@ def load_settings(
     project_root: Path,
     *,
     verbose: bool = False,
-    config_file: Optional[Path] = None,
-    template_roots: Optional[Sequence[Path]] = None,
-    autocad_path: Optional[Path] = None,
-    env: Optional[Mapping[str, str]] = None,
+    config_file: Path | None = None,
+    template_roots: Sequence[Path] | None = None,
+    autocad_path: Path | None = None,
+    fix_spot_elevations: bool | None = None,
+    xref_xplode_toggle: bool | None = None,
+    continue_on_error: bool | None = None,
+    max_workers: int | None = None,
+    job_timeout: float | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> Settings:
     env = dict(env or os.environ)
-    data: Dict[str, object] = {}
+    data: dict[str, object] = {}
 
     if config_file:
         config_data = _read_config_file(config_file)
         data.update(config_data)
 
-    def _env_path(name: str) -> Optional[Path]:
+    def _env_path(name: str) -> Path | None:
         value = env.get(f"DWGMAGIC_{name}")
         return Path(value) if value else None
 
-    def _env_bool(name: str) -> Optional[bool]:
+    def _env_bool(name: str) -> bool | None:
         value = env.get(f"DWGMAGIC_{name}")
         if value is None:
             return None
@@ -298,6 +303,16 @@ def load_settings(
         data["template_roots"] = list(template_roots)
     if autocad_path:
         data["autocad_executable"] = autocad_path
+    if fix_spot_elevations is not None:
+        data["fix_spot_elevations"] = fix_spot_elevations
+    if xref_xplode_toggle is not None:
+        data["xref_xplode_toggle"] = xref_xplode_toggle
+    if continue_on_error is not None:
+        data["continue_on_error"] = continue_on_error
+    if max_workers is not None:
+        data["max_workers"] = max_workers
+    if job_timeout is not None:
+        data["job_timeout"] = job_timeout
 
     max_workers = max(
         1, int(_as_number(data.get("max_workers", default_max_workers()), "max_workers", int))

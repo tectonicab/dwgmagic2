@@ -5,8 +5,8 @@ nothing about what the app wants from you. A drop target does.
 """
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Callable, Sequence
 
 import customtkinter as ctk
 
@@ -32,9 +32,9 @@ class EmptyState(ctk.CTkFrame):
 
         hero = ctk.CTkFrame(
             self,
-            fg_color=theme.color("surface.raised"),
+            fg_color=theme.pair("surface.raised"),
             border_width=2,
-            border_color=theme.color("border"),
+            border_color=theme.pair("border"),
             corner_radius=12,
         )
         hero.grid(row=1, column=0, padx=60, pady=20, sticky="ew")
@@ -54,7 +54,7 @@ class EmptyState(ctk.CTkFrame):
             hero,
             text="A folder of Revit-exported DWGs, an originals/ folder, or an original.zip",
             font=ctk.CTkFont(size=11),
-            text_color=theme.color("text.muted"),
+            text_color=theme.pair("text.muted"),
         ).grid(row=2, column=0, pady=(4, 14))
         ctk.CTkButton(
             hero, text="Open Project…", width=160, height=36, command=on_open
@@ -72,7 +72,7 @@ class EmptyState(ctk.CTkFrame):
             self.recent_frame,
             text="Recent",
             font=ctk.CTkFont(size=11, weight="bold"),
-            text_color=theme.color("text.muted"),
+            text_color=theme.pair("text.muted"),
         ).pack(pady=(0, 4))
         for entry in list(recent)[:5]:
             ctk.CTkButton(
@@ -81,8 +81,8 @@ class EmptyState(ctk.CTkFrame):
                 command=lambda p=entry: self._on_recent(p),
                 height=26,
                 fg_color="transparent",
-                text_color=theme.color("accent"),
-                hover_color=theme.color("surface.sunken"),
+                text_color=theme.pair("accent"),
+                hover_color=theme.pair("surface.sunken"),
                 font=ctk.CTkFont(size=11),
             ).pack(fill="x", padx=20)
 

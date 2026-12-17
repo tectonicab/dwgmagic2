@@ -9,8 +9,8 @@ window the way the old sidebar gave it.
 from __future__ import annotations
 
 import tkinter as tk
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence
 
 import customtkinter as ctk
 
@@ -37,19 +37,19 @@ class ProjectBar(ctk.CTkFrame):
         on_reveal: Callable[[], None],
         **kwargs,
     ) -> None:
-        super().__init__(master, corner_radius=0, fg_color=theme.color("surface.raised"), **kwargs)
+        super().__init__(master, corner_radius=0, fg_color=theme.pair("surface.raised"), **kwargs)
         self._on_open = on_open
         self._on_recent = on_recent
         self._on_recheck = on_recheck
         self._on_fix_trusted = on_fix_trusted
         self._on_reveal = on_reveal
 
-        self._project: Optional[Path] = None
-        self._recent: List[str] = []
-        self._checks: Dict[str, dict] = {}
+        self._project: Path | None = None
+        self._recent: list[str] = []
+        self._checks: dict[str, dict] = {}
         self._detail_open = False
         self._files_open = False
-        self._file_groups: Dict[str, Sequence[str]] = {}
+        self._file_groups: dict[str, Sequence[str]] = {}
 
         self.grid_columnconfigure(1, weight=1)
 
@@ -67,7 +67,7 @@ class ProjectBar(ctk.CTkFrame):
             identity,
             text="",
             font=ctk.CTkFont(size=11),
-            text_color=theme.color("text.muted"),
+            text_color=theme.pair("text.muted"),
             anchor="w",
             cursor="hand2",
         )
@@ -85,9 +85,9 @@ class ProjectBar(ctk.CTkFrame):
             width=84,
             fg_color="transparent",
             border_width=1,
-            border_color=theme.color("border"),
-            text_color=theme.color("text"),
-            hover_color=theme.color("surface.sunken"),
+            border_color=theme.pair("border"),
+            text_color=theme.pair("text"),
+            hover_color=theme.pair("surface.sunken"),
             command=self._show_recent_menu,
         )
         self.recent_button.pack(side="left")
@@ -99,7 +99,7 @@ class ProjectBar(ctk.CTkFrame):
 
         self.chip_row = ctk.CTkFrame(strip, fg_color="transparent")
         self.chip_row.grid(row=0, column=0, sticky="w")
-        self._chips: List[Chip] = []
+        self._chips: list[Chip] = []
 
         self.health_pill = ctk.CTkButton(
             strip,
@@ -112,7 +112,7 @@ class ProjectBar(ctk.CTkFrame):
         self.health_pill.grid(row=0, column=1, sticky="e")
 
         # --- Row 2: expandable file list --------------------------------
-        self.files_frame = ctk.CTkFrame(self, fg_color=theme.color("surface.sunken"))
+        self.files_frame = ctk.CTkFrame(self, fg_color=theme.pair("surface.sunken"))
         self.files_text = ctk.CTkTextbox(
             self.files_frame, height=110, wrap="word", font=("Consolas", 11)
         )
@@ -120,9 +120,9 @@ class ProjectBar(ctk.CTkFrame):
         self.files_text.configure(state="disabled")
 
         # --- Row 3: expandable preflight detail -------------------------
-        self.detail_frame = ctk.CTkFrame(self, fg_color=theme.color("surface.sunken"))
+        self.detail_frame = ctk.CTkFrame(self, fg_color=theme.pair("surface.sunken"))
         self.detail_frame.grid_columnconfigure(1, weight=1)
-        self._detail_labels: Dict[str, ctk.CTkLabel] = {}
+        self._detail_labels: dict[str, ctk.CTkLabel] = {}
         for index, (key, label) in enumerate(CHECKS.items()):
             ctk.CTkLabel(
                 self.detail_frame,
@@ -143,8 +143,8 @@ class ProjectBar(ctk.CTkFrame):
             text="Fix trusted path",
             width=130,
             height=26,
-            fg_color=theme.color("warning"),
-            hover_color=theme.color("warning.hover"),
+            fg_color=theme.pair("warning"),
+            hover_color=theme.pair("warning.hover"),
             command=self._on_fix_trusted,
         )
         self.recheck_button = ctk.CTkButton(
@@ -154,15 +154,15 @@ class ProjectBar(ctk.CTkFrame):
             height=26,
             fg_color="transparent",
             border_width=1,
-            border_color=theme.color("border"),
-            text_color=theme.color("text"),
-            hover_color=theme.color("surface.sunken"),
+            border_color=theme.pair("border"),
+            text_color=theme.pair("text"),
+            hover_color=theme.pair("surface.sunken"),
             command=self._on_recheck,
         )
         self.recheck_button.pack(side="left")
 
     # -- project identity -------------------------------------------------
-    def set_project(self, project: Optional[Path]) -> None:
+    def set_project(self, project: Path | None) -> None:
         self._project = project
         if project is None:
             self.name_label.configure(text="No project")
@@ -207,7 +207,7 @@ class ProjectBar(ctk.CTkFrame):
         """Show what the folder holds, from data the load already computed."""
 
         self._file_groups = {}
-        chips: List[tuple[str, str]] = []
+        chips: list[tuple[str, str]] = []
         if mode:
             chips.append((f"{mode}", "text.muted"))
         chips.append((f"{dwg} DWG", "text.muted"))
@@ -252,16 +252,16 @@ class ProjectBar(ctk.CTkFrame):
             self.files_frame.grid_forget()
 
     # -- health -----------------------------------------------------------
-    def set_check(self, key: str, status: str, ok: Optional[bool], **extra) -> None:
+    def set_check(self, key: str, status: str, ok: bool | None, **extra) -> None:
         self._checks[key] = {"status": status, "ok": ok, **extra}
         label = self._detail_labels.get(key)
         if label is not None:
             label.configure(
                 text=status,
                 text_color=(
-                    theme.color("text.muted")
+                    theme.pair("text.muted")
                     if ok is None
-                    else theme.color("success" if ok else "danger")
+                    else theme.pair("success" if ok else "danger")
                 ),
             )
         self._refresh_pill()
@@ -279,9 +279,9 @@ class ProjectBar(ctk.CTkFrame):
             role = "danger" if blocked else "warning"
         self.health_pill.configure(
             text=text,
-            fg_color=theme.color(role) if role != "text.muted" else theme.color("surface.sunken"),
-            hover_color=theme.color(f"{role}.hover") if role in {"success", "warning", "danger"} else theme.color("surface.sunken"),
-            text_color=theme.color("text.inverted") if role != "text.muted" else theme.color("text.muted"),
+            fg_color=theme.pair(role) if role != "text.muted" else theme.pair("surface.sunken"),
+            hover_color=theme.pair(f"{role}.hover") if role in {"success", "warning", "danger"} else theme.pair("surface.sunken"),
+            text_color=theme.pair("text.inverted") if role != "text.muted" else theme.pair("text.muted"),
         )
         # The fix action only makes sense while the trusted check is fixable.
         trusted = self._checks.get("trusted", {})

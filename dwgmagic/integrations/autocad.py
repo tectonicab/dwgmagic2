@@ -4,12 +4,14 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable, List, Optional, Protocol, Sequence, Tuple
+from typing import Protocol
 
 from dwgmagic.errors import AutoCadNotFoundError
 from dwgmagic.settings import DEFAULT_AUTOCAD_CANDIDATES, Settings
@@ -21,8 +23,10 @@ from dwgmagic.settings import DEFAULT_AUTOCAD_CANDIDATES, Settings
 #: XREF more tokens than it consumes when a drawing has no xrefs, and the
 #: spilled token triggers a harmless "Unknown command "R"". Only the
 #: tectonica plugin commands being unknown (NETLOAD failed) is fatal.
-FAILURE_MARKERS: Tuple[str, ...] = (
+FAILURE_MARKERS: tuple[str, ...] = (
     'Unknown command "TEC',
+    'Unknown command "MCPFIXSPOT"',
+    "; error: LOAD failed",
     "Unable to load",
     "eLoadFailed",
     "FATAL ERROR",
@@ -60,14 +64,14 @@ def terminate_process_tree(process: subprocess.Popen) -> None:
         pass
 
 
-def _release_sort_key(release: str) -> Tuple[int, ...]:
+def _release_sort_key(release: str) -> tuple[int, ...]:
     """Order registry release keys (``R25.0``, ``R24.3``) numerically."""
 
     parts = re.findall(r"\d+", release)
     return tuple(int(part) for part in parts) if parts else (-1,)
 
 
-def registry_autocad_candidates() -> Tuple[Path, ...]:
+def registry_autocad_candidates() -> tuple[Path, ...]:
     """Discover accoreconsole.exe locations from the AutoCAD registry keys.
 
     Newest release first. Registry enumeration order is alphabetical, i.e.
@@ -80,7 +84,7 @@ def registry_autocad_candidates() -> Tuple[Path, ...]:
     except ImportError:  # pragma: no cover - non-Windows
         return ()
 
-    found: List[Tuple[Tuple[int, ...], Path]] = []
+    found: list[tuple[tuple[int, ...], Path]] = []
     for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
         try:
             root = winreg.OpenKey(hive, r"SOFTWARE\Autodesk\AutoCAD")
@@ -115,7 +119,7 @@ def registry_autocad_candidates() -> Tuple[Path, ...]:
             except OSError:  # pragma: no cover - registry quirks
                 pass
 
-    candidates: List[Path] = []
+    candidates: list[Path] = []
     # Stable sort: within one release, HKLM stays ahead of HKCU.
     for _key, exe in sorted(found, key=lambda item: item[0], reverse=True):
         if exe not in candidates:
@@ -124,7 +128,7 @@ def registry_autocad_candidates() -> Tuple[Path, ...]:
 
 
 def discover_autocad(
-    explicit: Optional[Path] = None,
+    explicit: Path | None = None,
     candidates: Sequence[Path] = DEFAULT_AUTOCAD_CANDIDATES,
 ) -> Path:
     """Locate accoreconsole.exe, raising :class:`AutoCadNotFoundError` if absent.
@@ -133,11 +137,11 @@ def discover_autocad(
     release first), then the static candidate paths (newest first).
     """
 
-    searched: List[Path] = []
+    searched: list[Path] = []
     if explicit:
         if explicit.exists():
             return explicit
-        searched.append(explicit)
+        raise AutoCadNotFoundError([explicit])
 
     for candidate in registry_autocad_candidates():
         if candidate.exists():
@@ -158,13 +162,13 @@ class AutoCadResult:
     returncode: int
     stdout: str
     stderr: str
-    command: Tuple[str, ...]
+    command: tuple[str, ...]
     duration: float = 0.0
     #: Populated when the job failed for a reason other than the exit code
     #: (timeout, cancellation, failure marker found in output).
-    failure_reason: Optional[str] = None
+    failure_reason: str | None = None
     #: Where the raw console output was saved (``logs/jobs/*.out.txt``).
-    log_path: Optional[Path] = None
+    log_path: Path | None = None
 
     @property
     def succeeded(self) -> bool:
@@ -186,19 +190,19 @@ class PlannedBatch:
     """
 
     label: str
-    job_names: Tuple[str, ...]
+    job_names: tuple[str, ...]
 
 
 @dataclass(slots=True)
 class AutoCadJob:
     name: str
     script_path: Path
-    input_path: Optional[Path]
+    input_path: Path | None
     #: Files this job is expected to produce; validated after execution.
-    expected_outputs: Tuple[Path, ...] = field(default_factory=tuple)
+    expected_outputs: tuple[Path, ...] = field(default_factory=tuple)
 
 
-def _scan_for_failure(output: str) -> Optional[str]:
+def _scan_for_failure(output: str) -> str | None:
     for line in output.splitlines():
         for marker in FAILURE_MARKERS:
             if marker in line:
@@ -209,10 +213,10 @@ def _scan_for_failure(output: str) -> Optional[str]:
 class AutoCadRunner:
     """Executes AutoCAD console commands with streaming output and timeouts."""
 
-    def __init__(self, settings: Settings, *, timeout: Optional[float] = None) -> None:
+    def __init__(self, settings: Settings, *, timeout: float | None = None) -> None:
         self.settings = settings
         self.timeout = timeout if timeout is not None else settings.job_timeout
-        self._executable: Optional[Path] = None
+        self._executable: Path | None = None
         self._discover_lock = threading.Lock()
 
     def discover(self) -> Path:
@@ -236,9 +240,9 @@ class AutoCadRunner:
         *,
         script_path: Path,
         logger,
-        input_path: Optional[Path] = None,
-        output_callback: Optional[Callable[[str], None]] = None,
-        cancel_event: Optional[threading.Event] = None,
+        input_path: Path | None = None,
+        output_callback: Callable[[str], None] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> AutoCadResult:
         executable = self.discover()
         command = [str(executable)]
@@ -249,6 +253,8 @@ class AutoCadRunner:
         logger.debug("Executing %s", command)
 
         started = time.monotonic()
+        project_root_str = str(self.settings.project_root)
+        cwd = tempfile.gettempdir() if project_root_str.startswith("\\\\") else project_root_str
         process = subprocess.Popen(
             command,
             stdout=subprocess.PIPE,
@@ -256,17 +262,21 @@ class AutoCadRunner:
             text=True,
             encoding="utf-16-le",
             errors="replace",
-            cwd=str(self.settings.project_root),
+            cwd=cwd,
             # Never flash a console window per job (output is piped anyway).
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
 
-        stdout_lines: List[str] = []
-        stderr_lines: List[str] = []
+        stdout_lines: list[str] = []
+        stderr_lines: list[str] = []
 
-        def _pump(stream, sink: List[str], forward: bool) -> None:
+        def _pump(stream, sink: list[str], forward: bool) -> None:
+            first = True
             for line in iter(stream.readline, ""):
                 stripped = line.rstrip("\r\n")
+                if first:
+                    stripped = stripped.lstrip("\ufeff")
+                    first = False
                 sink.append(stripped)
                 if forward and output_callback is not None:
                     try:
@@ -286,7 +296,7 @@ class AutoCadRunner:
         for reader in readers:
             reader.start()
 
-        failure_reason: Optional[str] = None
+        failure_reason: str | None = None
         deadline = started + self.timeout if self.timeout else None
         while True:
             if process.poll() is not None:
@@ -344,7 +354,7 @@ class AutoCadRunner:
             )
         return result
 
-    def _dump_job_output(self, result: AutoCadResult, logger) -> Optional[Path]:
+    def _dump_job_output(self, result: AutoCadResult, logger) -> Path | None:
         """Persist raw console output for post-mortem debugging."""
 
         try:
@@ -364,7 +374,7 @@ class AutoCadRunner:
 class AutoCadCoordinator:
     """Coordinates execution of AutoCAD jobs using a bounded thread pool."""
 
-    def __init__(self, runner: AutoCadRunner, *, max_workers: Optional[int] = None) -> None:
+    def __init__(self, runner: AutoCadRunner, *, max_workers: int | None = None) -> None:
         self.runner = runner
         self.max_workers = max_workers
 
@@ -380,10 +390,10 @@ class AutoCadCoordinator:
         jobs: Sequence[AutoCadJob],
         logger,
         *,
-        listener: Optional["AutoCadProgressListener"] = None,
-        cancel_event: Optional[threading.Event] = None,
+        listener: AutoCadProgressListener | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> Sequence[AutoCadResult]:
-        results: List[AutoCadResult] = []
+        results: list[AutoCadResult] = []
         for job in jobs:
             notify_listener(listener, "on_job_queued", job)
 
@@ -423,8 +433,8 @@ class AutoCadCoordinator:
         self,
         job: AutoCadJob,
         logger,
-        listener: Optional["AutoCadProgressListener"],
-        cancel_event: Optional[threading.Event] = None,
+        listener: AutoCadProgressListener | None,
+        cancel_event: threading.Event | None = None,
     ) -> AutoCadResult:
         if cancel_event is not None and cancel_event.is_set():
             return AutoCadResult(
@@ -472,7 +482,7 @@ class AutoCadProgressListener(Protocol):
         ...
 
 
-def notify_listener(listener: Optional[AutoCadProgressListener], method: str, *args) -> None:
+def notify_listener(listener: AutoCadProgressListener | None, method: str, *args) -> None:
     if listener is None:
         return
     callback = getattr(listener, method, None)

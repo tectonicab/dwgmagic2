@@ -61,7 +61,16 @@ namespace tecCommands
                     {
                         BlockReference br = (BlockReference)tx.GetObject(id, OpenMode.ForWrite);
                         ed.WriteMessage($"NAME: {br.Name}\n");
-                        Extents3d bounds = br.GeometricExtents;
+                        Extents3d bounds;
+                        try
+                        {
+                            bounds = br.GeometricExtents;
+                        }
+                        catch (Autodesk.AutoCAD.Runtime.Exception)
+                        {
+                            ed.WriteMessage($"SKIPPING EMPTY BLOCK: {br.Name}\n");
+                            continue;
+                        }
                         ed.WriteMessage($"BOUNDS: {bounds}\n");
 
                         Vector3d vec = lastrightpt - bounds.MinPoint;
@@ -118,28 +127,35 @@ namespace tecCommands
                         foreach (ObjectId vpId in layoutObj.GetViewports())
                         {
                             Viewport vp = (Viewport)vpId.GetObject(OpenMode.ForWrite);
+                            if (vp.Number == 1)
+                            {
+                                continue;
+                            }
                             ed.WriteMessage($"VP # - {vp.Number} - center: {vp.CenterPoint} view center: {vp.ViewCenter}\n");
 
-                            Polyline vpOutlineInMs = CreateViewportOutline(vp, tx);
-
-                            foreach (ObjectId entId in ms)
+                            using (Polyline vpOutlineInMs = CreateViewportOutline(vp, tx))
                             {
-                                Entity ent = (Entity)tx.GetObject(entId, OpenMode.ForWrite);
-                                try
-                                {
-                                    Extents3d entExtents = ent.GeometricExtents;
-                                    Point3d cpt = new Point3d(
-                                        entExtents.MinPoint.X + (entExtents.MaxPoint.X - entExtents.MinPoint.X) / 2,
-                                        entExtents.MinPoint.Y + (entExtents.MaxPoint.Y - entExtents.MinPoint.Y) / 2, 0);
+                                Matrix3d vptargettransform = CreateViewportTransform(vp, ref counter, ref msbasept, ref psbasept);
 
-                                    if (IsInside2D(vpOutlineInMs, cpt))
+                                foreach (ObjectId entId in ms)
+                                {
+                                    Entity ent = (Entity)tx.GetObject(entId, OpenMode.ForWrite);
+                                    try
                                     {
-                                        Matrix3d vptargettransform = CreateViewportTransform(vp, ref counter, ref msbasept, ref psbasept);
-                                        ent.TransformBy(vptargettransform);
-                                        vp.ViewTarget = vp.ViewTarget.TransformBy(vptargettransform);
+                                        Extents3d entExtents = ent.GeometricExtents;
+                                        Point3d cpt = new Point3d(
+                                            entExtents.MinPoint.X + (entExtents.MaxPoint.X - entExtents.MinPoint.X) / 2,
+                                            entExtents.MinPoint.Y + (entExtents.MaxPoint.Y - entExtents.MinPoint.Y) / 2, 0);
+
+                                        if (IsInside2D(vpOutlineInMs, cpt))
+                                        {
+                                            ent.TransformBy(vptargettransform);
+                                        }
                                     }
+                                    catch (Autodesk.AutoCAD.Runtime.Exception) { }
                                 }
-                                catch (Autodesk.AutoCAD.Runtime.Exception) { }
+
+                                vp.ViewTarget = vp.ViewTarget.TransformBy(vptargettransform);
                             }
                         }
                     }
@@ -224,7 +240,10 @@ namespace tecCommands
                 for (int i = 0; i < xg.NumNodes; i++)
                 {
                     XrefGraphNode xNode = xg.GetXrefNode(i) as XrefGraphNode;
-                    if (!xNode.Database.Filename.Equals(db.Filename) && xNode.XrefStatus == XrefStatus.Resolved)
+                    if (xNode != null
+                        && xNode.XrefStatus == XrefStatus.Resolved
+                        && xNode.Database != null
+                        && !xNode.Database.Filename.Equals(db.Filename, System.StringComparison.OrdinalIgnoreCase))
                     {
                         xrefCollection.Add(xNode.BlockTableRecordId);
                         xrefNames.Add(xNode.Name);
@@ -247,7 +266,6 @@ namespace tecCommands
         public static void explodeAllXrefBlocks(string xrefName)
         {
             Document doc = Application.DocumentManager.MdiActiveDocument;
-            Editor ed = doc.Editor;
             Database db = doc.Database;
 
             using (Transaction tr = db.TransactionManager.StartTransaction())
@@ -256,17 +274,40 @@ namespace tecCommands
                 BlockTableRecord btr = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
 
                 string xrefprefix = xrefName.Split('$')[0];
+                string xrefDollarPrefix = xrefprefix + "$";
 
+                List<ObjectId> toExplode = new List<ObjectId>();
                 foreach (ObjectId id in btr)
                 {
                     Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
-                    if (ent is BlockReference br && br.Name.Contains(xrefprefix))
+                    if (ent is BlockReference br &&
+                        (br.Name.Equals(xrefName, System.StringComparison.OrdinalIgnoreCase)
+                         || br.Name.Equals(xrefprefix, System.StringComparison.OrdinalIgnoreCase)
+                         || br.Name.StartsWith(xrefDollarPrefix, System.StringComparison.OrdinalIgnoreCase)))
                     {
-                        DBObjectCollection objs = new DBObjectCollection();
-                        br.UpgradeOpen();
+                        toExplode.Add(id);
+                    }
+                }
+
+                foreach (ObjectId id in toExplode)
+                {
+                    BlockReference br = (BlockReference)tr.GetObject(id, OpenMode.ForWrite);
+                    using (DBObjectCollection objs = new DBObjectCollection())
+                    {
                         br.Explode(objs);
                         br.Erase();
-                        drawDBObjectCollection(objs);
+                        foreach (DBObject obj in objs)
+                        {
+                            if (obj is Entity explodedEnt)
+                            {
+                                btr.AppendEntity(explodedEnt);
+                                tr.AddNewlyCreatedDBObject(explodedEnt, true);
+                            }
+                            else
+                            {
+                                obj.Dispose();
+                            }
+                        }
                     }
                 }
 

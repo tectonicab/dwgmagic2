@@ -20,7 +20,6 @@ import tempfile
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
 
 from packaging.version import InvalidVersion, Version
 
@@ -39,19 +38,19 @@ class UpdateInfo:
     latest: str
     url: str
     notes: str
-    package_url: Optional[str] = None
+    package_url: str | None = None
     #: Hex SHA-256 of the bundle zip, from the GitHub asset ``digest``.
-    package_sha256: Optional[str] = None
+    package_sha256: str | None = None
 
 
-def _parse_version(raw: str) -> Optional[Version]:
+def _parse_version(raw: str) -> Version | None:
     try:
         return Version(raw.lstrip("vV"))
     except InvalidVersion:
         return None
 
 
-def fetch_latest_release(repo: str = GITHUB_REPO) -> Optional[dict]:
+def fetch_latest_release(repo: str = GITHUB_REPO) -> dict | None:
     """Return the GitHub 'latest release' payload, or None on any failure."""
 
     url = f"https://api.github.com/repos/{repo}/releases/latest"
@@ -69,7 +68,7 @@ def fetch_latest_release(repo: str = GITHUB_REPO) -> Optional[dict]:
         return None
 
 
-def _bundle_asset(payload: dict) -> Optional[dict]:
+def _bundle_asset(payload: dict) -> dict | None:
     for asset in payload.get("assets") or []:
         name = str(asset.get("name") or "")
         if name.endswith(_BUNDLE_SUFFIX) and asset.get("browser_download_url"):
@@ -77,14 +76,14 @@ def _bundle_asset(payload: dict) -> Optional[dict]:
     return None
 
 
-def find_bundle_asset(payload: dict) -> Optional[str]:
+def find_bundle_asset(payload: dict) -> str | None:
     """Download URL of the release's onedir bundle zip, if it published one."""
 
     asset = _bundle_asset(payload)
     return str(asset["browser_download_url"]) if asset else None
 
 
-def find_bundle_sha256(payload: dict) -> Optional[str]:
+def find_bundle_sha256(payload: dict) -> str | None:
     """SHA-256 GitHub computed for the bundle zip (``"sha256:<hex>"``), if any."""
 
     asset = _bundle_asset(payload)
@@ -99,7 +98,7 @@ def find_bundle_sha256(payload: dict) -> Optional[str]:
     return value.lower()
 
 
-def check_for_update(repo: str = GITHUB_REPO) -> Optional[UpdateInfo]:
+def check_for_update(repo: str = GITHUB_REPO) -> UpdateInfo | None:
     """Compare the installed version against the latest GitHub release."""
 
     payload = fetch_latest_release(repo)
@@ -122,7 +121,7 @@ def check_for_update(repo: str = GITHUB_REPO) -> Optional[UpdateInfo]:
     )
 
 
-def updater_script() -> Optional[Path]:
+def updater_script() -> Path | None:
     """Path to the on-disk updater, if this copy of the app ships one."""
 
     script = APP_ROOT / "updater.ps1"
@@ -133,8 +132,8 @@ def launch_updater(
     package_url: str,
     *,
     relaunch_gui: bool = True,
-    version: Optional[str] = None,
-    sha256: Optional[str] = None,
+    version: str | None = None,
+    sha256: str | None = None,
 ) -> bool:
     """Start the detached updater; returns False if it is unavailable.
 

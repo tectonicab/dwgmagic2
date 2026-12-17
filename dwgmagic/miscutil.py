@@ -20,9 +20,9 @@ from __future__ import annotations
 import os
 import shutil
 import zipfile
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, List, Sequence, Tuple
 
 from dwgmagic.core.context import ProjectContext
 from dwgmagic.errors import ArchiveError, NotAProjectError
@@ -39,7 +39,7 @@ GENERATED_DIRS = ("scripts", "derevitized")
 MANUAL_MERGE_BAT = "MANUALMERGE.bat"
 
 
-def deliverable_names(project_name: str) -> Tuple[str, ...]:
+def deliverable_names(project_name: str) -> tuple[str, ...]:
     """DWGs DWGMAGIC itself writes into the project root."""
 
     return (
@@ -54,7 +54,7 @@ def _is_deliverable(entry: Path, root: Path) -> bool:
     return entry.name.lower() in {name.lower() for name in deliverable_names(root.name)}
 
 
-def source_dwgs(directory: Path, root: Path) -> List[Path]:
+def source_dwgs(directory: Path, root: Path) -> list[Path]:
     """DWG sources in ``directory``, excluding DWGMAGIC's own deliverables.
 
     Counting the deliverables as sources made a project whose archive had gone
@@ -88,7 +88,7 @@ class ProjectInspection:
     root: Path
     #: ``archive`` | ``fresh`` | ``rerun`` | ``invalid``
     mode: str
-    dwg_names: List[str] = field(default_factory=list)
+    dwg_names: list[str] = field(default_factory=list)
     #: True when the folder has never been processed by DWGMAGIC before.
     first_run: bool = False
     #: True when a fresh export replaces sources a previous run archived.
@@ -113,7 +113,7 @@ class ProjectInspection:
         return f"{len(self.dwg_names)} DWG file(s) from {source}"
 
 
-def _archived_dwgs(archive: Path) -> List[str]:
+def _archived_dwgs(archive: Path) -> list[str]:
     try:
         with zipfile.ZipFile(archive, "r") as zip_file:
             return sorted(
@@ -170,9 +170,9 @@ class RunPlan:
     mode: str
     dwg_count: int
     #: Paths this run would delete, most significant first.
-    deletes: List[Path] = field(default_factory=list)
+    deletes: list[Path] = field(default_factory=list)
     #: Paths this run is expected to produce.
-    produces: List[Path] = field(default_factory=list)
+    produces: list[Path] = field(default_factory=list)
     #: True when a new export replaces previously archived sources.
     replaces_previous: bool = False
 
@@ -181,7 +181,7 @@ class RunPlan:
         return bool(self.deletes)
 
     @property
-    def unexpected_deletes(self) -> List[Path]:
+    def unexpected_deletes(self) -> list[Path]:
         """Deletions of things DWGMAGIC did not create (user files).
 
         Regenerated artifacts are routine; these are what an unattended run
@@ -256,7 +256,7 @@ def _is_preserved(entry: Path, root: Path, log_dir: Path = DEFAULT_LOG_DIR) -> b
 class Preprocessor:
     """Prepares the project directory for processing."""
 
-    def preprocess(self, context: ProjectContext, logger) -> List[str]:
+    def preprocess(self, context: ProjectContext, logger) -> list[str]:
         project_root = context.project_root
         log_dir = context.settings.log_dir
         inspection = inspect_project(project_root)
@@ -294,7 +294,7 @@ class Preprocessor:
         self._populate_working_directories(project_root, dwg_files, from_originals, logger)
         return [path.name for path in dwg_files]
 
-    def _collect_dwg_files(self, root: Path) -> Tuple[List[Path], bool]:
+    def _collect_dwg_files(self, root: Path) -> tuple[list[Path], bool]:
         root_files = source_dwgs(root, root)
         if root_files:
             return root_files, False
@@ -330,6 +330,21 @@ class Preprocessor:
                 previous,
             )
 
+    @staticmethod
+    def _remove_path(target: Path) -> None:
+        """Delete a file or directory, raising ArchiveError with a clear hint if locked."""
+
+        try:
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target)
+            elif target.exists() or target.is_symlink():
+                target.unlink()
+        except OSError as exc:
+            raise ArchiveError(
+                f"Could not remove the previous {target.name}: {exc}",
+                hint="Close any drawing or folder open in AutoCAD (or Explorer) and retry.",
+            ) from exc
+
     def _cleanup_previous_run(self, root: Path, rerun: bool, log_dir: Path, logger) -> None:
         originals = root / "originals"
         if rerun and originals.exists():
@@ -337,10 +352,7 @@ class Preprocessor:
             for entry in root.iterdir():
                 if _is_preserved(entry, root, log_dir):
                     continue
-                if entry.is_dir():
-                    shutil.rmtree(entry, ignore_errors=True)
-                else:
-                    entry.unlink(missing_ok=True)
+                self._remove_path(entry)
             logger.info("Previous preprocessing artifacts removed")
         else:
             # Remove generated artifacts and stale deliverables without touching
@@ -348,16 +360,8 @@ class Preprocessor:
             # merge's output check even if this run's merge produced nothing.
             for name in (*GENERATED_DIRS, MANUAL_MERGE_BAT, *deliverable_names(root.name)):
                 target = root / name
-                if target.is_dir():
-                    shutil.rmtree(target, ignore_errors=True)
-                elif target.exists():
-                    try:
-                        target.unlink()
-                    except OSError as exc:
-                        raise ArchiveError(
-                            f"Could not remove the previous {target.name}: {exc}",
-                            hint="Close the drawing in AutoCAD and retry.",
-                        ) from exc
+                if target.exists() or target.is_symlink():
+                    self._remove_path(target)
 
     def _restore_from_archive(self, root: Path, log_dir: Path, logger) -> None:
         archive = root / ARCHIVE_NAME
@@ -378,6 +382,9 @@ class Preprocessor:
                 f"{ARCHIVE_NAME} is corrupt ({bad})",
                 hint="Nothing was changed. Restore the archive, or delete it to rerun from originals/.",
             )
+        # Delete non-originals entries first so a locked deliverable aborts before
+        # originals/ is removed.
+        originals_entry: Path | None = None
         for entry in root.iterdir():
             if entry.name in {ARCHIVE_NAME, PREVIOUS_ARCHIVE_NAME}:
                 continue
@@ -385,11 +392,12 @@ class Preprocessor:
                 continue
             if entry.is_file() and entry.suffix.lower() in PRESERVED_SUFFIXES:
                 continue
-            # Everything else (including originals/) is superseded by the archive.
-            if entry.is_dir():
-                shutil.rmtree(entry, ignore_errors=True)
-            else:
-                entry.unlink(missing_ok=True)
+            if entry.name == "originals":
+                originals_entry = entry
+                continue
+            self._remove_path(entry)
+        if originals_entry is not None:
+            self._remove_path(originals_entry)
 
         with zipfile.ZipFile(archive, "r") as zip_file:
             zip_file.extractall(root)
@@ -436,8 +444,8 @@ class Preprocessor:
 
     def _restore_project_root(
         self, root: Path, originals: Sequence[Path], logger
-    ) -> List[Path]:
-        restored: List[Path] = []
+    ) -> list[Path]:
+        restored: list[Path] = []
         for source in originals:
             destination = root / source.name
             shutil.copy(source, destination)
@@ -478,10 +486,7 @@ class Preprocessor:
         if not directory.exists():
             return
         for entry in directory.iterdir():
-            if entry.is_dir():
-                shutil.rmtree(entry, ignore_errors=True)
-            else:
-                entry.unlink(missing_ok=True)
+            self._remove_path(entry)
 
     def _cleanup_logs(self, log_dir: Path, logger) -> None:
         log_dir.mkdir(parents=True, exist_ok=True)

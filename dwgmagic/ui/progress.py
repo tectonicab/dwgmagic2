@@ -1,8 +1,9 @@
 """Progress listeners used by CLI and GUI front-ends."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Dict, Sequence
+from typing import Any
 
 from rich.console import Console
 
@@ -21,10 +22,10 @@ class ProgressEvent:
     """Serializable event emitted for GUI consumption."""
 
     kind: str
-    payload: Dict[str, Any]
+    payload: dict[str, Any]
 
 
-def plan_payload(batches: Sequence[PlannedBatch]) -> Dict[str, Any]:
+def plan_payload(batches: Sequence[PlannedBatch]) -> dict[str, Any]:
     """Shape the planned job set for transport to a front-end."""
 
     return {
