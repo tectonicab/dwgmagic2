@@ -11,7 +11,6 @@ import itertools
 import logging
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import List, Optional, Tuple
 
 from dwgmagic.settings import Settings
 
@@ -32,19 +31,19 @@ class LoggerFactory:
     def __init__(
         self,
         settings: Settings,
-        extra_handlers: Tuple[logging.Handler, ...] = (),
+        extra_handlers: tuple[logging.Handler, ...] = (),
         *,
-        _scope: Optional[str] = None,
-        _started: Optional[datetime] = None,
+        _scope: str | None = None,
+        _started: datetime | None = None,
     ) -> None:
         self.settings = settings
         self.extra_handlers = tuple(extra_handlers)
         self._scope = _scope or f"dwgmagic.run{next(_factory_counter)}"
         self._started = _started or datetime.now()
-        self._file_handler: Optional[logging.Handler] = None
-        self._loggers: List[logging.Logger] = []
+        self._file_handler: logging.Handler | None = None
+        self._loggers: list[logging.Logger] = []
 
-    def with_handlers(self, *handlers: logging.Handler) -> "LoggerFactory":
+    def with_handlers(self, *handlers: logging.Handler) -> LoggerFactory:
         """Return a new factory (same run scope) with additional handlers."""
 
         existing = list(self.extra_handlers)

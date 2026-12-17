@@ -14,10 +14,20 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Optional
 
 from jinja2 import ChoiceLoader, Environment, FileSystemLoader, PackageLoader
 from rich.console import Console
+
+import dwgmagic
+from dwgmagic.core.context import ProjectConfig, ProjectContext
+from dwgmagic.core.pipeline import CANCEL_EVENT_KEY, PipelineRunner
+from dwgmagic.core.stages import build_default_stages
+from dwgmagic.integrations.autocad import AutoCadCoordinator, AutoCadRunner
+from dwgmagic.logger import LoggerFactory
+from dwgmagic.manifest import build_summary_lines, write_manifest
+from dwgmagic.miscutil import PREVIOUS_ARCHIVE_NAME, plan_run
+from dwgmagic.settings import Settings, load_settings
+from dwgmagic.ui.progress import ConsoleProgressListener
 
 
 def _make_console() -> Console:
@@ -37,16 +47,6 @@ def _make_console() -> Console:
         pass
     return Console()
 
-import dwgmagic
-from dwgmagic.core.context import ProjectConfig, ProjectContext
-from dwgmagic.core.pipeline import CANCEL_EVENT_KEY, PipelineRunner
-from dwgmagic.core.stages import build_default_stages
-from dwgmagic.integrations.autocad import AutoCadCoordinator, AutoCadRunner
-from dwgmagic.logger import LoggerFactory
-from dwgmagic.manifest import build_summary_lines, write_manifest
-from dwgmagic.miscutil import PREVIOUS_ARCHIVE_NAME, plan_run
-from dwgmagic.settings import Settings, load_settings
-from dwgmagic.ui.progress import ConsoleProgressListener
 
 console = _make_console()
 
@@ -88,7 +88,7 @@ def build_environment(settings: Settings) -> Environment:
     return Environment(loader=loader, trim_blocks=True, lstrip_blocks=True)
 
 
-def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="dwgmagic", description="DWGMAGIC Toolset"
     )
@@ -103,6 +103,37 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         help="Additional template search path (can be specified multiple times)",
     )
     parser.add_argument("--autocad-path", type=Path, help="Explicit path to accoreconsole.exe")
+    parser.add_argument(
+        "--fix-spot-elevations",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Run FixSpotElevations.lsp (MCPFIXSPOT) on each sheet before merge",
+    )
+    parser.add_argument(
+        "--xref-explode",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        dest="xref_xplode_toggle",
+        help="Explode bound xrefs with tecBXT (default: enabled)",
+    )
+    parser.add_argument(
+        "--continue-on-error",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Keep running remaining jobs/stages when an AutoCAD job fails",
+    )
+    parser.add_argument(
+        "--max-workers",
+        type=int,
+        default=None,
+        help="Maximum simultaneous accoreconsole processes",
+    )
+    parser.add_argument(
+        "--job-timeout",
+        type=float,
+        default=None,
+        help="Per-job timeout in seconds",
+    )
     parser.add_argument(
         "--cli",
         action="store_true",
@@ -146,6 +177,11 @@ def _make_settings_loader(args: argparse.Namespace):
             config_file=args.config,
             template_roots=args.template_roots,
             autocad_path=args.autocad_path,
+            fix_spot_elevations=args.fix_spot_elevations,
+            xref_xplode_toggle=args.xref_xplode_toggle,
+            continue_on_error=args.continue_on_error,
+            max_workers=args.max_workers,
+            job_timeout=args.job_timeout,
         )
 
     return _load
@@ -263,7 +299,7 @@ def _run_cancellable(pipeline, context, listener, cancel_event):
     return outcome.get("results", []), cancelled
 
 
-def run(argv: Optional[list[str]] = None) -> int:
+def run(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     project_root = Path(args.path).resolve() if args.path else None
 
@@ -293,7 +329,7 @@ def run(argv: Optional[list[str]] = None) -> int:
     return 0
 
 
-def main(argv: Optional[list[str]] = None) -> None:
+def main(argv: list[str] | None = None) -> None:
     raise SystemExit(run(argv))
 
 

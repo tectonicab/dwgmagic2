@@ -12,12 +12,10 @@ mode changes.
 """
 from __future__ import annotations
 
-from typing import Dict, Tuple
-
 import customtkinter as ctk
 
 #: role -> (light, dark)
-_TOKENS: Dict[str, Tuple[str, str]] = {
+_TOKENS: dict[str, tuple[str, str]] = {
     # Surfaces
     "surface": ("#f4f4f4", "#2b2b2b"),
     "surface.raised": ("#ffffff", "#333333"),
@@ -69,7 +67,7 @@ def color(role: str) -> str:
     return dark if is_dark() else light
 
 
-def pair(role: str) -> Tuple[str, str]:
+def pair(role: str) -> tuple[str, str]:
     """The raw ``(light, dark)`` tuple, for widgets that accept one directly."""
 
     return _TOKENS.get(role, ("#ff00ff", "#ff00ff"))
@@ -79,4 +77,8 @@ def status_color(status: str) -> str:
     return color(f"status.{status.lower()}")
 
 
-__all__ = ["STATUS_KEYS", "color", "is_dark", "pair", "status_color"]
+def status_pair(status: str) -> tuple[str, str]:
+    return pair(f"status.{status.lower()}")
+
+
+__all__ = ["STATUS_KEYS", "color", "is_dark", "pair", "status_color", "status_pair"]

@@ -5,17 +5,17 @@ CLI and GUI can present actionable messages and map failures to hints.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Optional, Sequence
 
 
 class DwgmagicError(Exception):
     """Base class for all DWGMAGIC errors."""
 
     #: Short, user-facing hint on how to resolve the problem (optional).
-    hint: Optional[str] = None
+    hint: str | None = None
 
-    def __init__(self, message: str, *, hint: Optional[str] = None) -> None:
+    def __init__(self, message: str, *, hint: str | None = None) -> None:
         super().__init__(message)
         if hint is not None:
             self.hint = hint
@@ -72,9 +72,9 @@ class JobFailedError(DwgmagicError):
     def __init__(
         self,
         job_name: str,
-        returncode: Optional[int],
+        returncode: int | None,
         *,
-        reason: Optional[str] = None,
+        reason: str | None = None,
         output_tail: str = "",
     ) -> None:
         parts = [f"AutoCAD job '{job_name}' failed"]

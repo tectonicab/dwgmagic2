@@ -13,7 +13,7 @@
 
 #define AppName "DWGMAGIC"
 #define AppPublisher "Dimitar Baldzhiev"
-#define AppUrl "https://github.com/dbaldzhiev/dwgmagic2"
+#define AppUrl "https://github.com/tectonicab/dwgmagic2"
 #define GuiExe "dwgmagic2w.exe"
 
 [Setup]

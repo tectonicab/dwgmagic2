@@ -1,9 +1,10 @@
 """Pipeline context and configuration dataclasses."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, Optional
+from typing import Any
 
 from jinja2 import Environment
 
@@ -24,7 +25,7 @@ class ProjectContext:
 
     config: ProjectConfig
     environment: Environment
-    state: Dict[str, Any] = field(default_factory=dict)
+    state: dict[str, Any] = field(default_factory=dict)
 
     @property
     def settings(self) -> Settings:
@@ -45,7 +46,7 @@ class ProjectContext:
     def set(self, key: str, value: Any) -> None:
         self.state[key] = value
 
-    def get(self, key: str, default: Optional[Any] = None) -> Any:
+    def get(self, key: str, default: Any | None = None) -> Any:
         return self.state.get(key, default)
 
 
@@ -55,10 +56,10 @@ class StageResult:
 
     name: str
     succeeded: bool
-    details: Optional[str] = None
-    data: Dict[str, Any] = field(default_factory=dict)
+    details: str | None = None
+    data: dict[str, Any] = field(default_factory=dict)
     #: ISO timestamp of when the stage started (set by the pipeline runner).
-    started_at: Optional[str] = None
+    started_at: str | None = None
     #: Wall-clock seconds the stage took (set by the pipeline runner).
     duration: float = 0.0
 

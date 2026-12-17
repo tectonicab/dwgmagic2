@@ -76,7 +76,7 @@ class _FakeAppForCheck:
     def __init__(self):
         self._update_check_enabled = True
         self.current_settings = None
-        self.event_queue: "queue.Queue" = queue.Queue()
+        self.event_queue: queue.Queue = queue.Queue()
 
 
 class _ImmediateThread:

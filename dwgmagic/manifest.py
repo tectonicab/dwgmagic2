@@ -7,10 +7,11 @@ shown by the CLI and GUI.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import asdict, is_dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any
 
 import dwgmagic
 from dwgmagic.core.context import ProjectContext, StageResult
@@ -31,7 +32,7 @@ def _jsonable(value: Any) -> Any:
     return str(value)
 
 
-def _settings_snapshot(context: ProjectContext) -> Dict[str, Any]:
+def _settings_snapshot(context: ProjectContext) -> dict[str, Any]:
     settings = context.settings
     return {
         "project_root": str(settings.project_root),
@@ -46,7 +47,7 @@ def _settings_snapshot(context: ProjectContext) -> Dict[str, Any]:
     }
 
 
-def _job_entries(results: Sequence[AutoCadResult]) -> List[Dict[str, Any]]:
+def _job_entries(results: Sequence[AutoCadResult]) -> list[dict[str, Any]]:
     entries = []
     for result in results:
         entries.append(
@@ -63,7 +64,7 @@ def _job_entries(results: Sequence[AutoCadResult]) -> List[Dict[str, Any]]:
     return entries
 
 
-def expected_deliverables(context: ProjectContext) -> List[Path]:
+def expected_deliverables(context: ProjectContext) -> list[Path]:
     project_root = context.project_root
     name = project_root.name
     return [
@@ -74,7 +75,7 @@ def expected_deliverables(context: ProjectContext) -> List[Path]:
 
 def build_manifest(
     context: ProjectContext, results: Sequence[StageResult]
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     autocad_results: Sequence[AutoCadResult] = context.get("autocad_results", [])
     deliverables = []
     for path in expected_deliverables(context):
@@ -114,15 +115,17 @@ def write_manifest(
     results: Sequence[StageResult],
     logger=None,
     *,
-    run_id: Optional[str] = None,
-) -> Optional[Path]:
+    run_id: str | None = None,
+    manifest: dict[str, Any] | None = None,
+) -> Path | None:
     """Persist the run manifest; returns the path or None when unwritable.
 
     Pass the run's :attr:`LoggerFactory.run_id` so the manifest pairs with its
-    ``run_<id>.log``.
+    ``run_<id>.log``. Pass a pre-built ``manifest`` to avoid building it twice.
     """
 
-    manifest = build_manifest(context, results)
+    if manifest is None:
+        manifest = build_manifest(context, results)
     log_dir = context.project_root / context.settings.log_dir
     timestamp = run_id or datetime.now().strftime("%Y%m%d_%H%M%S")
     path = log_dir / f"run_{timestamp}.json"
@@ -141,7 +144,7 @@ def write_manifest(
     return path
 
 
-def _format_size(size: Optional[int]) -> str:
+def _format_size(size: int | None) -> str:
     if size is None:
         return "missing"
     if size >= 1024 * 1024:
@@ -153,10 +156,10 @@ def _format_size(size: Optional[int]) -> str:
 
 def build_summary_lines(
     context: ProjectContext, results: Sequence[StageResult]
-) -> List[str]:
+) -> list[str]:
     """Human-readable end-of-run summary shared by CLI and GUI."""
 
-    lines: List[str] = []
+    lines: list[str] = []
     succeeded = bool(results) and all(result.succeeded for result in results)
     total_duration = sum(result.duration for result in results)
     lines.append(

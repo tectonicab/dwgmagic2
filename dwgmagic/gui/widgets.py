@@ -4,8 +4,8 @@ from __future__ import annotations
 import os
 import subprocess
 import tkinter as tk
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
 
 import customtkinter as ctk
 
@@ -71,7 +71,7 @@ class Tooltip:
     def __init__(self, widget: tk.Misc, text: str = "") -> None:
         self.widget = widget
         self.text = text
-        self._window: Optional[tk.Toplevel] = None
+        self._window: tk.Toplevel | None = None
         widget.bind("<Enter>", self._show, add="+")
         widget.bind("<Leave>", self._hide, add="+")
 
@@ -121,7 +121,7 @@ class Chip(ctk.CTkButton):
         master,
         text: str,
         *,
-        command: Optional[Callable[[], None]] = None,
+        command: Callable[[], None] | None = None,
         role: str = "text.muted",
         **kwargs,
     ) -> None:
@@ -135,22 +135,22 @@ class Chip(ctk.CTkButton):
             corner_radius=12,
             border_width=1,
             fg_color="transparent",
-            border_color=theme.color("border"),
-            text_color=theme.color(role),
-            hover_color=theme.color("surface.sunken"),
+            border_color=theme.pair("border"),
+            text_color=theme.pair(role),
+            hover_color=theme.pair("surface.sunken"),
             font=ctk.CTkFont(size=11),
             **kwargs,
         )
         self._role = role
 
-    def restyle(self, *, role: Optional[str] = None, active: bool = False) -> None:
+    def restyle(self, *, role: str | None = None, active: bool = False) -> None:
         if role is not None:
             self._role = role
         self.configure(
-            border_color=theme.color("accent") if active else theme.color("border"),
-            text_color=theme.color("text") if active else theme.color(self._role),
-            fg_color=theme.color("surface.sunken") if active else "transparent",
-            hover_color=theme.color("surface.sunken"),
+            border_color=theme.pair("accent") if active else theme.pair("border"),
+            text_color=theme.pair("text") if active else theme.pair(self._role),
+            fg_color=theme.pair("surface.sunken") if active else "transparent",
+            hover_color=theme.pair("surface.sunken"),
         )
 
 

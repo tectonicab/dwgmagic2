@@ -5,7 +5,6 @@ import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List
 
 _MAX_RECENT = 8
 
@@ -20,9 +19,14 @@ def _state_path() -> Path:
 class GuiState:
     geometry: str = "1400x900"
     appearance: str = "System"
-    recent_projects: List[str] = field(default_factory=list)
-    #: None means "use the configured default"; an int is an explicit choice.
+    recent_projects: list[str] = field(default_factory=list)
+    #: None means "use the configured default"; an explicit value overrides it.
     max_workers: int | None = None
+    fix_spot_elevations: bool | None = None
+    xref_xplode_toggle: bool | None = None
+    continue_on_error: bool | None = None
+    job_timeout: float | None = None
+    autocad_executable: str | None = None
 
     def remember_project(self, project: Path) -> None:
         entry = str(project)
@@ -32,7 +36,7 @@ class GuiState:
         del self.recent_projects[_MAX_RECENT:]
 
     @classmethod
-    def load(cls) -> "GuiState":
+    def load(cls) -> GuiState:
         path = _state_path()
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -47,8 +51,18 @@ class GuiState:
         if isinstance(recents, list):
             state.recent_projects = [str(item) for item in recents][:_MAX_RECENT]
         workers = data.get("max_workers")
-        if isinstance(workers, int) and workers >= 1:
+        if isinstance(workers, int) and not isinstance(workers, bool) and workers >= 1:
             state.max_workers = workers
+        for bool_field in ("fix_spot_elevations", "xref_xplode_toggle", "continue_on_error"):
+            val = data.get(bool_field)
+            if isinstance(val, bool):
+                setattr(state, bool_field, val)
+        timeout = data.get("job_timeout")
+        if isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and timeout > 0:
+            state.job_timeout = float(timeout)
+        autocad_exe = data.get("autocad_executable")
+        if isinstance(autocad_exe, str) and autocad_exe.strip():
+            state.autocad_executable = autocad_exe.strip()
         return state
 
     def save(self) -> None:
@@ -62,6 +76,11 @@ class GuiState:
                         "appearance": self.appearance,
                         "recent_projects": self.recent_projects,
                         "max_workers": self.max_workers,
+                        "fix_spot_elevations": self.fix_spot_elevations,
+                        "xref_xplode_toggle": self.xref_xplode_toggle,
+                        "continue_on_error": self.continue_on_error,
+                        "job_timeout": self.job_timeout,
+                        "autocad_executable": self.autocad_executable,
                     },
                     indent=2,
                 ),

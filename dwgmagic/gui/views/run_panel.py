@@ -9,7 +9,7 @@ Here it is on screen, before the click.
 from __future__ import annotations
 
 import time
-from typing import Callable, Optional, Sequence
+from collections.abc import Callable
 
 import customtkinter as ctk
 
@@ -34,9 +34,9 @@ class RunPanel(ctk.CTkFrame):
         on_options: Callable[[], None],
         **kwargs,
     ) -> None:
-        super().__init__(master, corner_radius=8, fg_color=theme.color("surface.raised"), **kwargs)
+        super().__init__(master, corner_radius=8, fg_color=theme.pair("surface.raised"), **kwargs)
         self._on_run = on_run
-        self._started: Optional[float] = None
+        self._started: float | None = None
         self._durations: list[float] = []
         self._total_jobs = 0
         self._done_jobs = 0
@@ -59,7 +59,7 @@ class RunPanel(ctk.CTkFrame):
             header,
             text="",
             font=ctk.CTkFont(size=12),
-            text_color=theme.color("text.muted"),
+            text_color=theme.pair("text.muted"),
             anchor="w",
         )
         self.timing_label.grid(row=0, column=1, sticky="w", padx=(12, 0))
@@ -73,9 +73,9 @@ class RunPanel(ctk.CTkFrame):
             height=32,
             fg_color="transparent",
             border_width=1,
-            border_color=theme.color("border"),
-            text_color=theme.color("text"),
-            hover_color=theme.color("surface.sunken"),
+            border_color=theme.pair("border"),
+            text_color=theme.pair("text"),
+            hover_color=theme.pair("surface.sunken"),
             command=on_options,
         )
         self.options_button.pack(side="left", padx=(0, 8))
@@ -85,8 +85,8 @@ class RunPanel(ctk.CTkFrame):
             width=120,
             height=36,
             font=ctk.CTkFont(size=14, weight="bold"),
-            fg_color=theme.color("success"),
-            hover_color=theme.color("success.hover"),
+            fg_color=theme.pair("success"),
+            hover_color=theme.pair("success.hover"),
             command=self._on_run,
         )
         self.run_button.pack(side="left")
@@ -95,8 +95,8 @@ class RunPanel(ctk.CTkFrame):
             text="■  Cancel",
             width=110,
             height=36,
-            fg_color=theme.color("danger"),
-            hover_color=theme.color("danger.hover"),
+            fg_color=theme.pair("danger"),
+            hover_color=theme.pair("danger.hover"),
             command=on_cancel,
         )
 
@@ -134,10 +134,14 @@ class RunPanel(ctk.CTkFrame):
         else:
             self.timing_label.configure(text=f"{plan.dwg_count} DWG file(s)")
 
-        produces = "\n".join(f"    {path.name}" for path in plan.produces[:8])
+        shown_produces = [path.name for path in plan.produces[:10]]
+        extra_produces = len(plan.produces) - len(shown_produces)
+        if extra_produces > 0:
+            shown_produces.append(f"…and {extra_produces} more")
+        produces = "\n".join(f"    {name}" for name in shown_produces)
         self.produces_label.configure(
             text=f"Will create / overwrite:\n{produces}" if produces else "",
-            text_color=theme.color("text.muted"),
+            text_color=theme.pair("text.muted"),
         )
 
         if plan.deletes:
@@ -147,11 +151,11 @@ class RunPanel(ctk.CTkFrame):
                 shown.append(f"…and {extra} more")
             listing = "\n".join(f"    {name}" for name in shown)
             self.deletes_label.configure(
-                text=f"Will DELETE first:\n{listing}", text_color=theme.color("danger")
+                text=f"Will DELETE first:\n{listing}", text_color=theme.pair("danger")
             )
         else:
             self.deletes_label.configure(
-                text="Will delete: nothing", text_color=theme.color("text.muted")
+                text="Will delete: nothing", text_color=theme.pair("text.muted")
             )
 
     def set_enabled(self, enabled: bool, *, reason: str = "") -> None:
@@ -196,7 +200,7 @@ class RunPanel(ctk.CTkFrame):
     def set_plan_total(self, total: int) -> None:
         self._total_jobs = total
 
-    def record_job(self, duration: Optional[float]) -> None:
+    def record_job(self, duration: float | None) -> None:
         """Feed a completed job's duration so the ETA can be estimated."""
 
         self._done_jobs += 1
@@ -226,7 +230,7 @@ class RunPanel(ctk.CTkFrame):
         if parts:
             self.timing_label.configure(text="   ".join(parts))
 
-    def _estimate_remaining(self) -> Optional[float]:
+    def _estimate_remaining(self) -> float | None:
         """Mean completed-job duration projected over what is left.
 
         Only meaningful once the total is fixed and some jobs have finished,

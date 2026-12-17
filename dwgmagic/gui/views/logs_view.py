@@ -8,8 +8,8 @@ text buffer for the life of the session.
 from __future__ import annotations
 
 import tkinter as tk
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
 
 import customtkinter as ctk
 
@@ -28,13 +28,14 @@ _ORDER = {"info": 0, "warning": 1, "error": 2}
 
 
 class LogsView(ctk.CTkFrame):
-    def __init__(self, master, *, run_log_resolver: Callable[[], Optional[Path]], **kwargs) -> None:
+    def __init__(self, master, *, run_log_resolver: Callable[[], Path | None], **kwargs) -> None:
         super().__init__(master, fg_color="transparent", **kwargs)
         self._run_log_resolver = run_log_resolver
-        self._entries: List[Tuple[str, str]] = []
+        self._entries: list[tuple[str, str]] = []
         self._level = "all"
         self._query = ""
         self._autoscroll = True
+        self._search_after_id: str | None = None
 
         self.grid_rowconfigure(1, weight=1)
         self.grid_columnconfigure(0, weight=1)
@@ -63,26 +64,29 @@ class LogsView(ctk.CTkFrame):
         ctk.CTkButton(
             bar, text="Open run.log", width=110, height=28,
             fg_color="transparent", border_width=1,
-            border_color=theme.color("border"), text_color=theme.color("text"),
-            hover_color=theme.color("surface.sunken"),
+            border_color=theme.pair("border"), text_color=theme.pair("text"),
+            hover_color=theme.pair("surface.sunken"),
             command=self._open_run_log,
         ).grid(row=0, column=4, padx=(0, 6))
         ctk.CTkButton(
             bar, text="Copy", width=70, height=28,
             fg_color="transparent", border_width=1,
-            border_color=theme.color("border"), text_color=theme.color("text"),
-            hover_color=theme.color("surface.sunken"),
+            border_color=theme.pair("border"), text_color=theme.pair("text"),
+            hover_color=theme.pair("surface.sunken"),
             command=self._copy,
         ).grid(row=0, column=5)
 
         self.text = ctk.CTkTextbox(self, wrap="word", font=("Consolas", 11))
         self.text.grid(row=1, column=0, sticky="nsew")
+        self.apply_theme()
+        self.text.configure(state="disabled")
+
+    def apply_theme(self) -> None:
         for level, role in (("warning", "warning"), ("error", "danger")):
             try:
                 self.text.tag_config(level, foreground=theme.color(role))
             except Exception:  # noqa: BLE001 - depends on ctk internals
                 pass
-        self.text.configure(state="disabled")
 
     # ----------------------------------------------------------------------
     def append(self, message: str, level: str = "info") -> None:
@@ -137,8 +141,19 @@ class LogsView(ctk.CTkFrame):
         self._rerender()
 
     def _on_search(self, _event=None) -> None:
-        self._query = self.search.get().strip().lower()
-        self._rerender()
+        if self._search_after_id is not None:
+            try:
+                self.after_cancel(self._search_after_id)
+            except tk.TclError:  # pragma: no cover
+                pass
+        self._search_after_id = self.after(150, self._apply_search)
+
+    def _apply_search(self) -> None:
+        self._search_after_id = None
+        new_query = self.search.get().strip().lower()
+        if new_query != self._query:
+            self._query = new_query
+            self._rerender()
 
     def _on_autoscroll(self) -> None:
         self._autoscroll = bool(self.autoscroll_box.get())
