@@ -1,4 +1,4 @@
-INSUNITS 5
+INSUNITS {{ insunits | default(5) }}
 {% for sheet in sheetNamesList %}
 xref
 attach
@@ -15,7 +15,7 @@ zoom e
 lwdisplay on
 filedia 0
 saveas
-2007
+{{ mxr_dwg_version | default('2007') }}
 "{{ project_path }}\{{ project_name }}_MXR.dwg"
 visretain 0
 xbind d *
@@ -47,7 +47,7 @@ xplode p
 audit y
 zoom all
 saveas
-2004
+{{ mm_dwg_version | default('2004') }}
 "{{ project_path }}\{{ project_name }}_MM.dwg"
 filedia 1
 qsave

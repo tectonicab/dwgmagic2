@@ -34,18 +34,31 @@ import dwgmagic
 from dwgmagic.classify import classify_dwg_files
 from dwgmagic.core.context import ProjectConfig, ProjectContext
 from dwgmagic.core.pipeline import CANCEL_EVENT_KEY, PipelineRunner, PipelineStage
-from dwgmagic.core.stages import build_default_stages
+from dwgmagic.core.stages import (
+    build_default_stages,
+    build_manual_merge_stages,
+    build_retry_stages,
+    can_manual_merge,
+)
 from dwgmagic.gui import theme
 from dwgmagic.gui.state import GuiState
 from dwgmagic.gui.views.empty_state import EmptyState
+from dwgmagic.gui.views.history_view import HistoryView
 from dwgmagic.gui.views.logs_view import LogsView
 from dwgmagic.gui.views.project_bar import ProjectBar
+from dwgmagic.gui.views.queue_view import QueueView
 from dwgmagic.gui.views.result_panel import ResultPanel
 from dwgmagic.gui.views.run_panel import RunPanel
 from dwgmagic.gui.views.work_view import WorkView
 from dwgmagic.integrations.autocad import AutoCadCoordinator, AutoCadRunner
 from dwgmagic.logger import LoggerFactory
-from dwgmagic.manifest import build_manifest, build_summary_lines, write_manifest
+from dwgmagic.manifest import (
+    build_manifest,
+    build_summary_lines,
+    failed_job_names,
+    load_latest_manifest,
+    write_manifest,
+)
 from dwgmagic.miscutil import inspect_project, plan_run
 from dwgmagic.settings import APP_ROOT, Settings, default_max_workers
 from dwgmagic.trusted_folder import (
@@ -117,6 +130,7 @@ class GuiApplication(_RootWindow):
         coordinator_factory: Callable[[AutoCadRunner], AutoCadCoordinator],
         logger_factory_builder: Callable[[Settings], LoggerFactory],
         initial_project: Path | None = None,
+        initial_queue: Sequence[Path] | None = None,
         autorun: bool = False,
         enable_update_check: bool = True,
     ) -> None:
@@ -168,6 +182,9 @@ class GuiApplication(_RootWindow):
         self._job_logs: dict[str, Path] = {}
         self._last_plan_refresh = 0.0
         self._shown_plan_signature: tuple = ()
+        self._queue_running = False
+        self._queue_stop_requested = False
+        self._active_queue_project: Path | None = None
 
         # Preflight
         self._preflight_cache: dict[tuple, dict] = {}
@@ -196,9 +213,16 @@ class GuiApplication(_RootWindow):
             except Exception:  # pragma: no cover - depends on tkdnd binary
                 pass
 
+        if initial_queue:
+            self.queue_view.add_projects(initial_queue)
+            if not initial_project:
+                initial_project = Path(initial_queue[0])
+
         if initial_project:
             try:
                 self._load_project(initial_project)
+                if initial_queue and len(initial_queue) > 1:
+                    self.tabview.set("Queue")
             except Exception as exc:
                 self._autorun_pending = False
                 messagebox.showerror("Project Load Failed", str(exc))
@@ -259,14 +283,19 @@ class GuiApplication(_RootWindow):
             on_run=self._start_pipeline,
             on_cancel=self._cancel_pipeline,
             on_options=self._show_options,
+            on_manual_merge=self._start_manual_merge,
         )
 
-        self.result_panel = ResultPanel(self, on_show_job=self._focus_job)
+        self.result_panel = ResultPanel(
+            self,
+            on_show_job=self._focus_job,
+            on_retry_failed=self._retry_failed_pipeline,
+            on_manual_merge=self._start_manual_merge,
+        )
 
         self.tabview = ctk.CTkTabview(self)
-        self.tabview.add("Work")
-        self.tabview.add("Logs")
-        for tab in ("Work", "Logs"):
+        for tab in ("Work", "Logs", "History", "Queue"):
+            self.tabview.add(tab)
             self.tabview.tab(tab).grid_columnconfigure(0, weight=1)
             self.tabview.tab(tab).grid_rowconfigure(0, weight=1)
 
@@ -279,6 +308,18 @@ class GuiApplication(_RootWindow):
             self.tabview.tab("Logs"), run_log_resolver=self._run_log_path
         )
         self.logs_view.grid(row=0, column=0, sticky="nsew", padx=6, pady=6)
+
+        self.history_view = HistoryView(self.tabview.tab("History"))
+        self.history_view.grid(row=0, column=0, sticky="nsew", padx=6, pady=6)
+
+        self.queue_view = QueueView(
+            self.tabview.tab("Queue"),
+            on_add=self._add_to_queue,
+            on_run_queue=self._start_queue,
+            on_stop_queue=self._stop_queue,
+            on_open_project=self._open_from_queue,
+        )
+        self.queue_view.grid(row=0, column=0, sticky="nsew", padx=6, pady=6)
 
         self.empty_state = EmptyState(
             self,
@@ -371,6 +412,8 @@ class GuiApplication(_RootWindow):
     def _apply_non_ctk_theme(self) -> None:
         self.work_view.apply_theme()
         self.logs_view.apply_theme()
+        self.history_view.apply_theme()
+        self.queue_view.apply_theme()
 
     # -- project loading ---------------------------------------------------
     def _choose_project(self) -> None:
@@ -427,6 +470,14 @@ class GuiApplication(_RootWindow):
             updates["job_timeout"] = state.job_timeout
         if state.autocad_executable is not None:
             updates["autocad_executable"] = Path(state.autocad_executable)
+        if state.insunits is not None:
+            updates["insunits"] = state.insunits
+        if state.mxr_dwg_version is not None:
+            updates["mxr_dwg_version"] = state.mxr_dwg_version
+        if state.mm_dwg_version is not None:
+            updates["mm_dwg_version"] = state.mm_dwg_version
+        if state.spot_elevation_marker is not None:
+            updates["spot_elevation_marker"] = state.spot_elevation_marker
         return dataclasses.replace(settings, **updates) if updates else settings
 
     def _load_project(self, project_root: Path) -> None:
@@ -464,6 +515,7 @@ class GuiApplication(_RootWindow):
         self._append_log(f"Loaded project at {project_root}")
 
         self._refresh_plan()
+        self.history_view.load_project(project_root, settings.log_dir)
         self.gui_state.remember_project(project_root)
         self.gui_state.save()
         self._refresh_recent_menu()
@@ -519,6 +571,7 @@ class GuiApplication(_RootWindow):
             mode=inspection.mode,
         )
         self.run_panel.show_plan(plan)
+        self.run_panel.set_manual_merge_available(can_manual_merge(self.project_root))
         if not inspection.is_project:
             self.run_panel.set_enabled(
                 False,
@@ -657,7 +710,9 @@ class GuiApplication(_RootWindow):
 
     # -- run control -------------------------------------------------------
     def _start_pipeline(self) -> None:
-        if self._running or self.pipeline is None or self.current_settings is None:
+        if self._running or self.current_settings is None or self.environment is None:
+            return
+        if self.logger_factory is None or self.runner is None or self.coordinator is None:
             return
         project_root = self.current_settings.project_root
         inspection = inspect_project(project_root)
@@ -666,6 +721,57 @@ class GuiApplication(_RootWindow):
             return
         if inspection.first_run:
             self._append_log(f"First run in {project_root} — {inspection.describe()}")
+
+        stages = build_default_stages(
+            self.environment, self.logger_factory, self.runner, self.coordinator
+        )
+        self._launch_stages(stages, "pipeline")
+
+    def _retry_failed_pipeline(self) -> None:
+        if self._running or self.current_settings is None or self.environment is None:
+            return
+        if self.logger_factory is None or self.runner is None or self.coordinator is None:
+            return
+        latest = load_latest_manifest(
+            self.current_settings.project_root, self.current_settings.log_dir
+        )
+        if latest is None:
+            messagebox.showinfo("Retry failed", "No previous run manifest found.")
+            return
+        _, manifest_data = latest
+        failed = failed_job_names(manifest_data)
+        if not failed:
+            messagebox.showinfo("Retry failed", "No failed jobs in the latest run.")
+            return
+        stages = build_retry_stages(
+            self.environment,
+            self.logger_factory,
+            self.runner,
+            self.coordinator,
+            failed,
+            manifest_dwg_files=manifest_data.get("dwg_files") or (),
+        )
+        self._append_log(f"Retrying {len(failed)} failed job(s) + merge: {', '.join(failed)}")
+        self._launch_stages(stages, "retry")
+
+    def _start_manual_merge(self) -> None:
+        if self._running or self.current_settings is None:
+            return
+        if self.logger_factory is None or self.runner is None or self.coordinator is None:
+            return
+        if not can_manual_merge(self.current_settings.project_root):
+            messagebox.showinfo(
+                "Manual Merge",
+                "Run the main pipeline first so <project>_MXR.dwg and scripts/MMM.scr exist.",
+            )
+            return
+        stages = build_manual_merge_stages(self.logger_factory, self.runner, self.coordinator)
+        self._launch_stages(stages, "manual merge")
+
+    def _launch_stages(self, stages: Sequence[PipelineStage], label: str) -> None:
+        self.stages = tuple(stages)
+        self.stage_names = [stage.name for stage in self.stages]
+        self.pipeline = PipelineRunner.from_iterable(self.stages)
 
         self._running = True
         self._completed_stages = 0
@@ -689,7 +795,7 @@ class GuiApplication(_RootWindow):
         if self.logger_factory is not None:
             # A fresh run_<timestamp>.log per run, not one per project load.
             self.logger_factory.start_new_run()
-        self._append_log(f"Starting pipeline run ({workers} parallel AutoCAD job(s))…")
+        self._append_log(f"Starting {label} run ({workers} parallel AutoCAD job(s))…")
 
         self._cancel_event = threading.Event()
         self.context = self._new_context()
@@ -955,17 +1061,24 @@ class GuiApplication(_RootWindow):
                 self._refresh_plan()
             except Exception as exc:  # noqa: BLE001 - a stale panel must not mask the result
                 self._append_log(f"Could not refresh the run plan: {exc}", level="warning")
+            if self.project_root is not None:
+                log_dir = self.current_settings.log_dir if self.current_settings else Path("logs")
+                self.history_view.load_project(self.project_root, log_dir)
 
         elapsed = time.monotonic() - self._run_started if self._run_started else None
         manifest = payload.get("manifest")
         if isinstance(manifest, dict):
             manifest_path = payload.get("manifest_path")
+            can_retry = self.project_root is not None and (self.project_root / "derevitized").is_dir()
+            can_mm = self.project_root is not None and can_manual_merge(self.project_root)
             self.result_panel.show(
                 manifest,
                 elapsed=elapsed,
                 cancelled=cancelled,
                 manifest_path=Path(str(manifest_path)) if manifest_path else None,
                 logs_dir=self._logs_dir(),
+                can_retry=can_retry,
+                can_manual_merge=can_mm,
             )
             self.result_panel.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 8))
             succeeded = bool(manifest.get("succeeded")) and not cancelled
@@ -981,6 +1094,17 @@ class GuiApplication(_RootWindow):
 
         if self._shutting_down:
             self._save_state_and_destroy()
+            return
+
+        if self._queue_running and self._active_queue_project is not None:
+            q_status = "skipped" if cancelled else ("completed" if succeeded else "failed")
+            dur_str = f"{elapsed:.1f}s" if elapsed else ""
+            self.queue_view.set_status(self._active_queue_project, q_status, dur_str)
+            self._active_queue_project = None
+            if cancelled or self._queue_stop_requested:
+                self._finish_queue("Queue stopped")
+            else:
+                self.after(200, self._advance_queue)
 
     def _update_progress(self) -> None:
         """Weight the AutoCAD stage by its real share of the run."""
@@ -1068,7 +1192,7 @@ class GuiApplication(_RootWindow):
 
         window = ctk.CTkToplevel(self)
         window.title("Options")
-        window.geometry("460x440")
+        window.geometry("490x570")
         window.resizable(False, False)
         window.transient(self)
         window.grab_set()
@@ -1158,6 +1282,45 @@ class GuiApplication(_RootWindow):
 
         ctk.CTkButton(acad_row, text="Browse…", width=80, command=_browse_acad).pack(side="left")
 
+        # Post-merge DWG format & spot-elevation marker (C6)
+        ctk.CTkLabel(
+            body,
+            text="DWG output format & spot-elevation marker",
+            font=ctk.CTkFont(size=12, weight="bold"),
+        ).pack(anchor="w", pady=(10, 4))
+        fmt_grid = ctk.CTkFrame(body, fg_color="transparent")
+        fmt_grid.pack(fill="x", pady=(0, 8))
+        fmt_grid.grid_columnconfigure(1, weight=1)
+        fmt_grid.grid_columnconfigure(3, weight=1)
+
+        ctk.CTkLabel(fmt_grid, text="INSUNITS:", font=ctk.CTkFont(size=11)).grid(
+            row=0, column=0, sticky="w", padx=(0, 6), pady=3
+        )
+        insunits_entry = ctk.CTkEntry(fmt_grid, width=80)
+        insunits_entry.insert(0, str(effective.insunits))
+        insunits_entry.grid(row=0, column=1, sticky="w", padx=(0, 14), pady=3)
+
+        ctk.CTkLabel(fmt_grid, text="Spot marker:", font=ctk.CTkFont(size=11)).grid(
+            row=0, column=2, sticky="w", padx=(0, 6), pady=3
+        )
+        marker_entry = ctk.CTkEntry(fmt_grid, width=120)
+        marker_entry.insert(0, effective.spot_elevation_marker)
+        marker_entry.grid(row=0, column=3, sticky="w", pady=3)
+
+        ctk.CTkLabel(fmt_grid, text="MXR version:", font=ctk.CTkFont(size=11)).grid(
+            row=1, column=0, sticky="w", padx=(0, 6), pady=3
+        )
+        mxr_ver_entry = ctk.CTkEntry(fmt_grid, width=80)
+        mxr_ver_entry.insert(0, effective.mxr_dwg_version)
+        mxr_ver_entry.grid(row=1, column=1, sticky="w", padx=(0, 14), pady=3)
+
+        ctk.CTkLabel(fmt_grid, text="MM / MMM ver:", font=ctk.CTkFont(size=11)).grid(
+            row=1, column=2, sticky="w", padx=(0, 6), pady=3
+        )
+        mm_ver_entry = ctk.CTkEntry(fmt_grid, width=120)
+        mm_ver_entry.insert(0, effective.mm_dwg_version)
+        mm_ver_entry.grid(row=1, column=3, sticky="w", pady=3)
+
         def _reset_defaults() -> None:
             menu.set(str(default_workers))
             fix_spot_var.set(base.fix_spot_elevations)
@@ -1168,6 +1331,14 @@ class GuiApplication(_RootWindow):
             acad_entry.delete(0, tk.END)
             if base.autocad_executable:
                 acad_entry.insert(0, str(base.autocad_executable))
+            insunits_entry.delete(0, tk.END)
+            insunits_entry.insert(0, str(base.insunits))
+            mxr_ver_entry.delete(0, tk.END)
+            mxr_ver_entry.insert(0, base.mxr_dwg_version)
+            mm_ver_entry.delete(0, tk.END)
+            mm_ver_entry.insert(0, base.mm_dwg_version)
+            marker_entry.delete(0, tk.END)
+            marker_entry.insert(0, base.spot_elevation_marker)
 
         def _save() -> None:
             try:
@@ -1185,9 +1356,23 @@ class GuiApplication(_RootWindow):
                     parent=window,
                 )
                 return
+            try:
+                insunits_val = int(insunits_entry.get().strip())
+                if insunits_val < 0:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror(
+                    "Invalid INSUNITS",
+                    "INSUNITS must be a non-negative integer (e.g. 4=mm, 5=cm, 6=m).",
+                    parent=window,
+                )
+                return
 
             acad_text = acad_entry.get().strip()
             base_acad = str(base.autocad_executable) if base.autocad_executable else ""
+            mxr_ver = mxr_ver_entry.get().strip() or base.mxr_dwg_version
+            mm_ver = mm_ver_entry.get().strip() or base.mm_dwg_version
+            marker_text = marker_entry.get() or base.spot_elevation_marker
 
             self.gui_state.max_workers = None if workers == default_workers else workers
             self.gui_state.fix_spot_elevations = (
@@ -1204,6 +1389,12 @@ class GuiApplication(_RootWindow):
             )
             self.gui_state.autocad_executable = (
                 None if acad_text == base_acad else (acad_text or None)
+            )
+            self.gui_state.insunits = None if insunits_val == base.insunits else insunits_val
+            self.gui_state.mxr_dwg_version = None if mxr_ver == base.mxr_dwg_version else mxr_ver
+            self.gui_state.mm_dwg_version = None if mm_ver == base.mm_dwg_version else mm_ver
+            self.gui_state.spot_elevation_marker = (
+                None if marker_text == base.spot_elevation_marker else marker_text
             )
             self.gui_state.save()
             self._reapply_current_settings()
@@ -1265,21 +1456,105 @@ class GuiApplication(_RootWindow):
             level = "error"
         self.logs_view.append(message, level)
 
-    # -- drag & drop -------------------------------------------------------
+    # -- drag & drop + batch queue -----------------------------------------
     def _on_drop(self, event) -> None:
         if self._guard_running():
             return
-        paths = self.tk.splitlist(event.data)
-        if not paths:
+        raw_paths = self.tk.splitlist(event.data)
+        dirs = [Path(p).resolve() for p in raw_paths if Path(p).is_dir()]
+        if not dirs:
+            messagebox.showinfo("Drop Folder", "Please drop one or more project folders, not files.")
             return
-        path = Path(paths[0])
-        if path.is_dir():
-            try:
-                self._load_project(path.resolve())
-            except Exception as exc:
-                messagebox.showerror("Project Load Failed", str(exc))
+        if len(dirs) > 1:
+            self.queue_view.add_projects(dirs)
+            if self.project_root is None:
+                try:
+                    self._load_project(dirs[0])
+                except Exception as exc:
+                    messagebox.showerror("Project Load Failed", str(exc))
+                    return
+            self.tabview.set("Queue")
+            self._append_log(f"Added {len(dirs)} folder(s) to batch queue")
+            return
+        try:
+            self._load_project(dirs[0])
+        except Exception as exc:
+            messagebox.showerror("Project Load Failed", str(exc))
+
+    def _add_to_queue(self) -> None:
+        path = filedialog.askdirectory(title="Add Project Folder to Queue")
+        if path:
+            self.queue_view.add_projects([Path(path).resolve()])
+            if self.project_root is None:
+                try:
+                    self._load_project(Path(path).resolve())
+                    self.tabview.set("Queue")
+                except Exception as exc:
+                    messagebox.showerror("Project Load Failed", str(exc))
+
+    def _open_from_queue(self, path: Path) -> None:
+        if self._guard_running():
+            return
+        try:
+            self._load_project(path)
+        except Exception as exc:
+            messagebox.showerror("Project Load Failed", str(exc))
+
+    def _start_queue(self) -> None:
+        if self._running or self._queue_running:
+            return
+        pending = self.queue_view.pending_projects()
+        if not pending:
+            all_items = self.queue_view.all_projects()
+            if not all_items:
+                messagebox.showinfo("Batch Queue", "Add at least one project folder to the queue first.")
+                return
+            self.queue_view.reset_statuses()
+        self._queue_running = True
+        self._queue_stop_requested = False
+        self.queue_view.set_running(True)
+        self._advance_queue()
+
+    def _stop_queue(self) -> None:
+        self._queue_stop_requested = True
+        if self._running:
+            self._cancel_pipeline()
         else:
-            messagebox.showinfo("Drop Folder", "Please drop a project folder, not a file.")
+            self._finish_queue("Queue stopped")
+
+    def _advance_queue(self) -> None:
+        if not self._queue_running or self._queue_stop_requested:
+            self._finish_queue("Queue stopped")
+            return
+        pending = self.queue_view.pending_projects()
+        if not pending:
+            self._finish_queue("Batch queue completed")
+            return
+        next_project = pending[0]
+        self._active_queue_project = next_project
+        self.queue_view.set_status(next_project, "running", "Running…")
+        try:
+            self._load_project(next_project)
+        except Exception as exc:
+            self.queue_view.set_status(next_project, "failed", str(exc)[:60])
+            self._active_queue_project = None
+            self.after(100, self._advance_queue)
+            return
+        inspection = inspect_project(next_project)
+        if not inspection.is_project:
+            self.queue_view.set_status(next_project, "failed", "Not a valid project")
+            self._active_queue_project = None
+            self.after(100, self._advance_queue)
+            return
+        self._start_pipeline()
+
+    def _finish_queue(self, message: str) -> None:
+        self._queue_running = False
+        self._queue_stop_requested = False
+        self._active_queue_project = None
+        self.queue_view.set_running(False)
+        self._append_log(message)
+        self.tabview.set("Queue")
 
     # -- updates -----------------------------------------------------------
     def _update_checks_enabled(self) -> bool:
@@ -1479,6 +1754,7 @@ def run_gui(
     coordinator_factory: Callable[[AutoCadRunner], AutoCadCoordinator],
     logger_factory_builder: Callable[[Settings], LoggerFactory],
     initial_project: Path | None = None,
+    initial_queue: Sequence[Path] | None = None,
     autorun: bool = False,
     enable_update_check: bool = True,
 ) -> None:
@@ -1491,6 +1767,7 @@ def run_gui(
         coordinator_factory=coordinator_factory,
         logger_factory_builder=logger_factory_builder,
         initial_project=initial_project,
+        initial_queue=initial_queue,
         autorun=autorun,
         enable_update_check=enable_update_check,
     )

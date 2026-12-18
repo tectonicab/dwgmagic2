@@ -44,6 +44,10 @@ def _settings_snapshot(context: ProjectContext) -> dict[str, Any]:
         "job_timeout": settings.job_timeout,
         "continue_on_error": settings.continue_on_error,
         "log_level": settings.log_level,
+        "insunits": settings.insunits,
+        "mxr_dwg_version": settings.mxr_dwg_version,
+        "mm_dwg_version": settings.mm_dwg_version,
+        "spot_elevation_marker": settings.spot_elevation_marker,
     }
 
 
@@ -67,6 +71,8 @@ def _job_entries(results: Sequence[AutoCadResult]) -> list[dict[str, Any]]:
 def expected_deliverables(context: ProjectContext) -> list[Path]:
     project_root = context.project_root
     name = project_root.name
+    if "manual_merge" in context.config.stages:
+        return [project_root / f"{name}_MMM.dwg"]
     return [
         project_root / f"{name}_MXR.dwg",
         project_root / f"{name}_MM.dwg",
@@ -190,9 +196,51 @@ def build_summary_lines(
     return lines
 
 
+def list_run_manifests(
+    project_root: Path, log_dir: Path = Path("logs")
+) -> list[tuple[Path, dict[str, Any]]]:
+    """Return ``(path, manifest_dict)`` pairs for past runs, newest first."""
+
+    directory = log_dir if log_dir.is_absolute() else project_root / log_dir
+    if not directory.is_dir():
+        return []
+    entries: list[tuple[Path, dict[str, Any]]] = []
+    for path in sorted(directory.glob("run_*.json"), key=lambda p: p.name, reverse=True):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            entries.append((path, data))
+    return entries
+
+
+def load_latest_manifest(
+    project_root: Path, log_dir: Path = Path("logs")
+) -> tuple[Path, dict[str, Any]] | None:
+    """Return the most recent run manifest for ``project_root``, if any."""
+
+    manifests = list_run_manifests(project_root, log_dir)
+    return manifests[0] if manifests else None
+
+
+def failed_job_names(manifest: dict[str, Any]) -> list[str]:
+    """Names of AutoCAD jobs recorded as failed in ``manifest``."""
+
+    jobs = manifest.get("jobs") or []
+    return [
+        str(job["name"])
+        for job in jobs
+        if isinstance(job, dict) and job.get("name") and not job.get("succeeded")
+    ]
+
+
 __all__ = [
     "build_manifest",
     "write_manifest",
     "build_summary_lines",
     "expected_deliverables",
+    "list_run_manifests",
+    "load_latest_manifest",
+    "failed_job_names",
 ]

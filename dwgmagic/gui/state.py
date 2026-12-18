@@ -27,6 +27,10 @@ class GuiState:
     continue_on_error: bool | None = None
     job_timeout: float | None = None
     autocad_executable: str | None = None
+    insunits: int | None = None
+    mxr_dwg_version: str | None = None
+    mm_dwg_version: str | None = None
+    spot_elevation_marker: str | None = None
 
     def remember_project(self, project: Path) -> None:
         entry = str(project)
@@ -63,6 +67,13 @@ class GuiState:
         autocad_exe = data.get("autocad_executable")
         if isinstance(autocad_exe, str) and autocad_exe.strip():
             state.autocad_executable = autocad_exe.strip()
+        insunits = data.get("insunits")
+        if isinstance(insunits, int) and not isinstance(insunits, bool) and insunits >= 0:
+            state.insunits = insunits
+        for str_field in ("mxr_dwg_version", "mm_dwg_version", "spot_elevation_marker"):
+            val = data.get(str_field)
+            if isinstance(val, str) and val.strip():
+                setattr(state, str_field, val.strip() if str_field != "spot_elevation_marker" else val)
         return state
 
     def save(self) -> None:
@@ -81,6 +92,10 @@ class GuiState:
                         "continue_on_error": self.continue_on_error,
                         "job_timeout": self.job_timeout,
                         "autocad_executable": self.autocad_executable,
+                        "insunits": self.insunits,
+                        "mxr_dwg_version": self.mxr_dwg_version,
+                        "mm_dwg_version": self.mm_dwg_version,
+                        "spot_elevation_marker": self.spot_elevation_marker,
                     },
                     indent=2,
                 ),

@@ -32,10 +32,12 @@ class RunPanel(ctk.CTkFrame):
         on_run: Callable[[], None],
         on_cancel: Callable[[], None],
         on_options: Callable[[], None],
+        on_manual_merge: Callable[[], None] | None = None,
         **kwargs,
     ) -> None:
         super().__init__(master, corner_radius=8, fg_color=theme.pair("surface.raised"), **kwargs)
         self._on_run = on_run
+        self._manual_merge_available = False
         self._started: float | None = None
         self._durations: list[float] = []
         self._total_jobs = 0
@@ -79,6 +81,18 @@ class RunPanel(ctk.CTkFrame):
             command=on_options,
         )
         self.options_button.pack(side="left", padx=(0, 8))
+        self.manual_merge_button = ctk.CTkButton(
+            buttons,
+            text="Manual Merge",
+            width=116,
+            height=32,
+            fg_color="transparent",
+            border_width=1,
+            border_color=theme.pair("accent"),
+            text_color=theme.pair("accent"),
+            hover_color=theme.pair("surface.sunken"),
+            command=on_manual_merge,
+        )
         self.run_button = ctk.CTkButton(
             buttons,
             text="▶  Run",
@@ -165,6 +179,13 @@ class RunPanel(ctk.CTkFrame):
             self.produces_label.configure(text="")
             self.deletes_label.configure(text="")
 
+    def set_manual_merge_available(self, available: bool) -> None:
+        self._manual_merge_available = available
+        if available and self._started is None:
+            self.manual_merge_button.pack(side="left", padx=(0, 8), before=self.run_button)
+        else:
+            self.manual_merge_button.pack_forget()
+
     # -- running state ----------------------------------------------------
     def begin_run(self, workers: int = 1) -> None:
         self._started = time.monotonic()
@@ -173,6 +194,7 @@ class RunPanel(ctk.CTkFrame):
         self._done_jobs = 0
         self._workers = max(1, workers)
         self._detail = ""
+        self.manual_merge_button.pack_forget()
         self.run_button.pack_forget()
         self.cancel_button.configure(state="normal", text="■  Cancel")
         self.cancel_button.pack(side="left")
@@ -186,6 +208,8 @@ class RunPanel(ctk.CTkFrame):
     def end_run(self) -> None:
         self._started = None
         self.cancel_button.pack_forget()
+        if self._manual_merge_available:
+            self.manual_merge_button.pack(side="left", padx=(0, 8))
         self.run_button.pack(side="left")
         self.options_button.configure(state="normal")
         self.progress.grid_forget()

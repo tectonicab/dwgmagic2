@@ -46,7 +46,9 @@
 
 (defun c:MCPFIXSPOT (/ ss n i en ed marker mlen newed changed item code txt pos already newtxt fixed)
   (vl-load-com)
-  (setq marker "\\U+0433.\\U+0440.\\U+043D.") ; "г.р.н." as stored inside MTEXT
+  (setq marker (if (and *dwgmagic-spot-marker* (= (type *dwgmagic-spot-marker*) 'STR) (> (strlen *dwgmagic-spot-marker*) 0))
+                 *dwgmagic-spot-marker*
+                 "\\U+0433.\\U+0440.\\U+043D.")) ; default "г.р.н." as stored inside MTEXT
   (setq mlen (strlen marker))
   (setq fixed 0)
   (setq ss (ssget "X" (list (cons 0 "MTEXT"))))

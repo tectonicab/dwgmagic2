@@ -78,6 +78,28 @@ def script_path_text(path: Path, encoding: str, *, posix: bool = True) -> str:
     return text
 
 
+def mtext_escape(text: str) -> str:
+    """Encode ``text`` as an AutoLISP string literal matching AutoCAD MTEXT content.
+
+    AutoCAD stores non-ASCII characters inside MTEXT DXF group 1/3 strings as
+    ``\\U+XXXX``; inside an AutoLISP string literal the backslash must be doubled
+    (``\\\\U+XXXX``).
+    """
+
+    parts: list[str] = []
+    for ch in text:
+        code = ord(ch)
+        if code > 127:
+            parts.append(f"\\\\U+{code:04X}")
+        elif ch == "\\":
+            parts.append("\\\\")
+        elif ch == '"':
+            parts.append('\\"')
+        else:
+            parts.append(ch)
+    return "".join(parts)
+
+
 @dataclass(slots=True)
 class ScriptGenerator:
     environment: Environment
@@ -219,6 +241,10 @@ class ScriptGenerator:
                 context.project_root, context.settings.script_encoding, posix=False
             ),
             xrefXplodeToggle=context.settings.xref_xplode_toggle,
+            insunits=context.settings.insunits,
+            mxr_dwg_version=context.settings.mxr_dwg_version,
+            mm_dwg_version=context.settings.mm_dwg_version,
+            spot_elevation_marker_mtext=mtext_escape(context.settings.spot_elevation_marker),
             **kwargs,
         )
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -239,4 +265,4 @@ class ScriptGenerator:
         return destination
 
 
-__all__ = ["ScriptGenerator", "execution_scripts_dir", "script_path_text"]
+__all__ = ["ScriptGenerator", "execution_scripts_dir", "mtext_escape", "script_path_text"]
