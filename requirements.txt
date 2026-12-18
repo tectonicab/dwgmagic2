@@ -3,3 +3,4 @@ rich==13.7.1
 packaging==24.1
 customtkinter==5.2.2
 tkinterdnd2==0.4.2
+tomli>=2.0; python_version < "3.11"

@@ -16,6 +16,7 @@ dependencies = [
     "packaging>=23.0",
     "customtkinter>=5.2",
     "tkinterdnd2>=0.4",
+    "tomli>=2.0; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]
