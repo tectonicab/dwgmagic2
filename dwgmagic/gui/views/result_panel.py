@@ -36,10 +36,14 @@ class ResultPanel(ctk.CTkFrame):
         master,
         *,
         on_show_job: Callable[[str], None],
+        on_retry_failed: Callable[[], None] | None = None,
+        on_manual_merge: Callable[[], None] | None = None,
         **kwargs,
     ) -> None:
         super().__init__(master, corner_radius=8, fg_color=theme.pair("surface.raised"), **kwargs)
         self._on_show_job = on_show_job
+        self._on_retry_failed = on_retry_failed
+        self._on_manual_merge = on_manual_merge
         self._manifest: dict[str, Any] = {}
         self._manifest_path: Path | None = None
         self._logs_dir: Path | None = None
@@ -73,6 +77,8 @@ class ResultPanel(ctk.CTkFrame):
         cancelled: bool = False,
         manifest_path: Path | None = None,
         logs_dir: Path | None = None,
+        can_retry: bool = False,
+        can_manual_merge: bool = False,
     ) -> None:
         self.clear()
         self._manifest = manifest
@@ -114,7 +120,11 @@ class ResultPanel(ctk.CTkFrame):
         if failed_jobs:
             self._render_failures(failed_jobs)
 
-        self._render_actions(manifest)
+        self._render_actions(
+            manifest,
+            can_retry=can_retry and bool(failed_jobs),
+            can_manual_merge=can_manual_merge,
+        )
 
     # ----------------------------------------------------------------------
     def _render_deliverables(self, manifest: dict[str, Any]) -> None:
@@ -178,7 +188,38 @@ class ResultPanel(ctk.CTkFrame):
                 anchor="w",
             ).pack(fill="x", pady=2)
 
-    def _render_actions(self, manifest: dict[str, Any]) -> None:
+    def _render_actions(
+        self,
+        manifest: dict[str, Any],
+        *,
+        can_retry: bool = False,
+        can_manual_merge: bool = False,
+    ) -> None:
+        if can_retry and self._on_retry_failed is not None:
+            ctk.CTkButton(
+                self.actions,
+                text="↻  Retry failed",
+                command=self._on_retry_failed,
+                height=26,
+                width=116,
+                fg_color=theme.pair("warning"),
+                hover_color=theme.pair("warning.hover"),
+                font=ctk.CTkFont(size=11, weight="bold"),
+            ).pack(side="left", padx=(0, 6))
+        if can_manual_merge and self._on_manual_merge is not None:
+            ctk.CTkButton(
+                self.actions,
+                text="▶  Manual Merge (_MMM)",
+                command=self._on_manual_merge,
+                height=26,
+                width=165,
+                fg_color="transparent",
+                border_width=1,
+                border_color=theme.pair("accent"),
+                text_color=theme.pair("accent"),
+                hover_color=theme.pair("surface.sunken"),
+                font=ctk.CTkFont(size=11, weight="bold"),
+            ).pack(side="left", padx=(0, 6))
         if self._logs_dir is not None:
             self._small_button(
                 self.actions, "Open logs folder", lambda: open_path(self._logs_dir)

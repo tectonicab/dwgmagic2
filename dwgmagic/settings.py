@@ -129,6 +129,11 @@ def _as_number(value: object, name: str, kind: type) -> float | int:
         raise ValueError(f"Invalid value for {name}: {value!r} (expected {expected})") from None
 
 GITHUB_REPO = "tectonicab/dwgmagic2"
+PROJECT_CONFIG_NAME = "dwgmagic.toml"
+DEFAULT_INSUNITS = 5
+DEFAULT_MXR_DWG_VERSION = "2007"
+DEFAULT_MM_DWG_VERSION = "2004"
+DEFAULT_SPOT_ELEVATION_MARKER = "г.р.н."
 
 
 @dataclass(slots=True)
@@ -157,6 +162,14 @@ class Settings:
     continue_on_error: bool = False
     #: Query GitHub for a newer release on GUI startup.
     check_updates: bool = True
+    #: AutoCAD INSUNITS value written into the merge drawing (5 = centimeters).
+    insunits: int = DEFAULT_INSUNITS
+    #: DWG saveas version for <project>_MXR.dwg (e.g. "2007", "2010", "2018").
+    mxr_dwg_version: str = DEFAULT_MXR_DWG_VERSION
+    #: DWG saveas version for <project>_MM.dwg and <project>_MMM.dwg.
+    mm_dwg_version: str = DEFAULT_MM_DWG_VERSION
+    #: Literal label preceding the second line in Revit Spot Elevation MTEXT.
+    spot_elevation_marker: str = DEFAULT_SPOT_ELEVATION_MARKER
 
     def with_project_root(self, root: Path) -> Settings:
         return dataclasses.replace(self, project_root=root)
@@ -226,10 +239,19 @@ def load_settings(
     continue_on_error: bool | None = None,
     max_workers: int | None = None,
     job_timeout: float | None = None,
+    insunits: int | None = None,
+    mxr_dwg_version: str | None = None,
+    mm_dwg_version: str | None = None,
+    spot_elevation_marker: str | None = None,
     env: Mapping[str, str] | None = None,
 ) -> Settings:
     env = dict(env or os.environ)
     data: dict[str, object] = {}
+
+    if config_file is None:
+        auto_config = project_root / PROJECT_CONFIG_NAME
+        if auto_config.is_file():
+            config_file = auto_config
 
     if config_file:
         config_data = _read_config_file(config_file)
@@ -298,6 +320,22 @@ def load_settings(
     if env_job_timeout:
         data["job_timeout"] = _as_number(env_job_timeout, "DWGMAGIC_JOB_TIMEOUT", float)
 
+    env_insunits = env.get("DWGMAGIC_INSUNITS")
+    if env_insunits:
+        data["insunits"] = _as_number(env_insunits, "DWGMAGIC_INSUNITS", int)
+
+    env_mxr_ver = env.get("DWGMAGIC_MXR_DWG_VERSION")
+    if env_mxr_ver:
+        data["mxr_dwg_version"] = env_mxr_ver.strip()
+
+    env_mm_ver = env.get("DWGMAGIC_MM_DWG_VERSION")
+    if env_mm_ver:
+        data["mm_dwg_version"] = env_mm_ver.strip()
+
+    env_spot_marker = env.get("DWGMAGIC_SPOT_ELEVATION_MARKER")
+    if env_spot_marker:
+        data["spot_elevation_marker"] = env_spot_marker
+
     # CLI overrides
     if template_roots:
         data["template_roots"] = list(template_roots)
@@ -313,6 +351,14 @@ def load_settings(
         data["max_workers"] = max_workers
     if job_timeout is not None:
         data["job_timeout"] = job_timeout
+    if insunits is not None:
+        data["insunits"] = insunits
+    if mxr_dwg_version is not None:
+        data["mxr_dwg_version"] = mxr_dwg_version
+    if mm_dwg_version is not None:
+        data["mm_dwg_version"] = mm_dwg_version
+    if spot_elevation_marker is not None:
+        data["spot_elevation_marker"] = spot_elevation_marker
 
     max_workers = max(
         1, int(_as_number(data.get("max_workers", default_max_workers()), "max_workers", int))
@@ -320,6 +366,10 @@ def load_settings(
     job_timeout = float(_as_number(data.get("job_timeout", 1800.0), "job_timeout", float))
     if job_timeout <= 0:
         raise ValueError("job_timeout must be a positive number of seconds")
+
+    resolved_insunits = int(_as_number(data.get("insunits", DEFAULT_INSUNITS), "insunits", int))
+    if resolved_insunits < 0:
+        raise ValueError("insunits must be a non-negative integer")
 
     settings = Settings(
         project_root=project_root,
@@ -339,6 +389,10 @@ def load_settings(
         script_encoding=str(data.get("script_encoding", "cp1251")),
         continue_on_error=_as_bool(data.get("continue_on_error", False), "continue_on_error"),
         check_updates=_as_bool(data.get("check_updates", True), "check_updates"),
+        insunits=resolved_insunits,
+        mxr_dwg_version=str(data.get("mxr_dwg_version", DEFAULT_MXR_DWG_VERSION)).strip() or DEFAULT_MXR_DWG_VERSION,
+        mm_dwg_version=str(data.get("mm_dwg_version", DEFAULT_MM_DWG_VERSION)).strip() or DEFAULT_MM_DWG_VERSION,
+        spot_elevation_marker=str(data.get("spot_elevation_marker", DEFAULT_SPOT_ELEVATION_MARKER)),
     )
 
     if verbose:
@@ -352,6 +406,11 @@ __all__ = [
     "default_max_workers",
     "load_settings",
     "DEFAULT_AUTOCAD_CANDIDATES",
+    "DEFAULT_INSUNITS",
+    "DEFAULT_MXR_DWG_VERSION",
+    "DEFAULT_MM_DWG_VERSION",
+    "DEFAULT_SPOT_ELEVATION_MARKER",
+    "PROJECT_CONFIG_NAME",
     "APP_ROOT",
     "GITHUB_REPO",
 ]

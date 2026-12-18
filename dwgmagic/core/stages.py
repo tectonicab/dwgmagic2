@@ -1,6 +1,7 @@
 """Concrete pipeline stages for DWGMAGIC."""
 from __future__ import annotations
 
+import shutil
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -20,7 +21,7 @@ from dwgmagic.integrations.autocad import (
     notify_listener,
 )
 from dwgmagic.logger import LoggerFactory
-from dwgmagic.miscutil import Preprocessor
+from dwgmagic.miscutil import Preprocessor, source_dwgs
 from dwgmagic.script_generator import ScriptGenerator, execution_scripts_dir
 from dwgmagic.trusted_folder import TrustedFolderChecker
 
@@ -131,6 +132,8 @@ class AutoCadStage(PipelineStage):
 
     coordinator: AutoCadCoordinator
     logger_factory: LoggerFactory
+    #: Optional subset of job names to execute (used by ``--retry-failed``).
+    only_jobs: tuple[str, ...] | None = None
 
     name: str = "autocad"
 
@@ -329,7 +332,173 @@ class AutoCadStage(PipelineStage):
             ),
         )
 
+        if self.only_jobs is not None:
+            allowed = set(self.only_jobs)
+            view_jobs = tuple(job for job in view_jobs if job.name in allowed)
+            sheet_jobs = tuple(job for job in sheet_jobs if job.name in allowed)
+            if not (view_jobs or sheet_jobs or "merge" in allowed):
+                raise DwgmagicError(
+                    "No matching failed jobs found to retry.",
+                    hint="Run the full pipeline instead.",
+                )
+
         return AutoCadStage.StageJobs(view_jobs, sheet_jobs, merge_jobs)
+
+
+@dataclass(slots=True)
+class RetryPrepareStage(PipelineStage):
+    """Prepares workspace for retrying only failed jobs without wiping passing outputs."""
+
+    failed_jobs: tuple[str, ...]
+    logger_factory: LoggerFactory
+    manifest_dwg_files: tuple[str, ...] = ()
+
+    name: str = "retry_prepare"
+
+    def run(self, context: ProjectContext) -> StageResult:
+        logger = self.logger_factory.create("RETRY")
+        try:
+            project_root = context.project_root
+            derevitized = project_root / "derevitized"
+            originals = project_root / "originals"
+            if not derevitized.is_dir():
+                raise DwgmagicError(
+                    "Cannot retry failed jobs: derevitized/ folder is missing.",
+                    hint="Run the full pipeline once before retrying failed jobs.",
+                )
+
+            dwg_files = list(self.manifest_dwg_files)
+            if not dwg_files:
+                dwg_files = [p.name for p in source_dwgs(originals, project_root)]
+            if not dwg_files:
+                dwg_files = [
+                    p.name
+                    for p in source_dwgs(derevitized, project_root)
+                    if not p.stem.lower().endswith("_xrefed")
+                ]
+            if not dwg_files:
+                raise DwgmagicError(
+                    "No source DWG files found to retry.",
+                    hint="Run the full pipeline from scratch.",
+                )
+
+            # Refresh only the failed views/sheets from originals/ so they start clean.
+            failed_stems = {
+                job.split(":", 1)[1].lower()
+                for job in self.failed_jobs
+                if ":" in job
+            }
+            restored = 0
+            if originals.is_dir() and failed_stems:
+                for name in dwg_files:
+                    if Path(name).stem.lower() in failed_stems:
+                        src = originals / name
+                        if src.is_file():
+                            shutil.copy2(src, derevitized / name)
+                            restored += 1
+
+            context.set("dwg_files", dwg_files)
+            logger.info(
+                "Prepared retry for %d failed job(s) (refreshed %d DWG(s) from originals/)",
+                len(self.failed_jobs),
+                restored,
+            )
+            return StageResult(
+                self.name,
+                True,
+                data={"dwg_files": dwg_files, "retried_jobs": list(self.failed_jobs)},
+            )
+        except Exception as exc:
+            logger.error("Retry preparation failed: %s", exc)
+            return StageResult(self.name, False, _error_details(exc))
+
+
+def can_manual_merge(project_root: Path) -> bool:
+    """True when ``<project>_MXR.dwg`` and ``scripts/MMM.scr`` exist."""
+
+    mxr = project_root / f"{project_root.name}_MXR.dwg"
+    mmm_script = project_root / "scripts" / "MMM.scr"
+    return mxr.is_file() and mmm_script.is_file()
+
+
+@dataclass(slots=True)
+class ManualMergeStage(PipelineStage):
+    """Runs ``scripts/MMM.scr`` on ``<project>_MXR.dwg`` to produce ``<project>_MMM.dwg``."""
+
+    coordinator: AutoCadCoordinator
+    logger_factory: LoggerFactory
+
+    name: str = "manual_merge"
+
+    def run(self, context: ProjectContext) -> StageResult:
+        logger = self.logger_factory.create("MANUAL_MERGE")
+        project_root = context.project_root
+        project_name = project_root.name
+        mxr_path = project_root / f"{project_name}_MXR.dwg"
+        mmm_script = project_root / "scripts" / "MMM.scr"
+        mmm_output = project_root / f"{project_name}_MMM.dwg"
+        results: list[AutoCadResult] = []
+        context.set("autocad_results", results)
+        try:
+            if not mxr_path.is_file():
+                raise DwgmagicError(
+                    f"Missing {mxr_path.name} — run the main pipeline before Manual Merge.",
+                    hint="Manual Merge binds and explodes the edited _MXR.dwg file.",
+                )
+            if not mmm_script.is_file():
+                raise DwgmagicError(
+                    "Missing scripts/MMM.scr — run the main pipeline first.",
+                    hint="scripts/MMM.scr is generated during a normal pipeline run.",
+                )
+
+            staged = execution_scripts_dir(project_root) / mmm_script.name
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(mmm_script, staged)
+
+            job = AutoCadJob(
+                name="manual_merge",
+                script_path=staged,
+                input_path=mxr_path,
+                expected_outputs=(mmm_output,),
+            )
+            listener = context.get("autocad_listener")
+            cancel_event: threading.Event | None = context.get(CANCEL_EVENT_KEY)
+            notify_listener(
+                listener,
+                "on_jobs_planned",
+                (PlannedBatch("merge", (job.name,)),),
+            )
+            AutoCadStage._clear_expected_outputs((job,))
+            batch_results = list(
+                self.coordinator.execute(
+                    (job,), logger, listener=listener, cancel_event=cancel_event
+                )
+            )
+            results.extend(batch_results)
+            if cancel_event is not None and cancel_event.is_set():
+                raise PipelineCancelledError()
+            failed = [r for r in batch_results if not r.succeeded]
+            if failed:
+                raise DwgmagicError(
+                    f"Manual merge failed: {AutoCadStage._failure_summary(failed)}",
+                    hint="See logs/jobs/MMM.out.txt for AutoCAD console output.",
+                )
+            if not mmm_output.is_file():
+                raise DwgmagicError(
+                    f"Manual merge did not produce {mmm_output.name}",
+                    hint="Check logs/jobs/MMM.out.txt for AutoCAD errors.",
+                )
+            return StageResult(
+                self.name,
+                True,
+                data={"results": results, "output": str(mmm_output)},
+            )
+        except Exception as exc:
+            if not isinstance(exc, PipelineCancelledError):
+                logger.error("Manual merge failed: %s", exc)
+            else:
+                logger.warning("Manual merge cancelled")
+            return StageResult(self.name, False, _error_details(exc))
 
 
 def build_default_stages(
@@ -345,4 +514,39 @@ def build_default_stages(
         PreprocessorStage(Preprocessor(), logger_factory),
         ScriptGenerationStage(ScriptGenerator(environment), logger_factory),
         AutoCadStage(coordinator, logger_factory),
+    )
+
+
+def build_retry_stages(
+    environment: Environment,
+    logger_factory: LoggerFactory,
+    runner: AutoCadRunner,
+    coordinator: AutoCadCoordinator,
+    failed_jobs: Sequence[str],
+    *,
+    manifest_dwg_files: Sequence[str] = (),
+) -> tuple[PipelineStage, ...]:
+    """Construct pipeline stages to retry only failed jobs + merge."""
+
+    failed_tuple = tuple(failed_jobs)
+    return (
+        TrustedFolderCheckStage(TrustedFolderChecker(runner), logger_factory),
+        RetryPrepareStage(
+            failed_tuple, logger_factory, manifest_dwg_files=tuple(manifest_dwg_files)
+        ),
+        ScriptGenerationStage(ScriptGenerator(environment), logger_factory),
+        AutoCadStage(coordinator, logger_factory, only_jobs=failed_tuple),
+    )
+
+
+def build_manual_merge_stages(
+    logger_factory: LoggerFactory,
+    runner: AutoCadRunner,
+    coordinator: AutoCadCoordinator,
+) -> tuple[PipelineStage, ...]:
+    """Construct pipeline stages for running Manual Merge (_MMM.dwg)."""
+
+    return (
+        TrustedFolderCheckStage(TrustedFolderChecker(runner), logger_factory),
+        ManualMergeStage(coordinator, logger_factory),
     )

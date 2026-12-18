@@ -16,6 +16,9 @@ model
 zoom all
 {% if fixSpotElevations %}
 (load "{{ tectonica_path }}/FixSpotElevations.lsp")
+{% if spot_elevation_marker_mtext %}
+(setq *dwgmagic-spot-marker* "{{ spot_elevation_marker_mtext }}")
+{% endif %}
 MCPFIXSPOT
 {% endif %}
 save "{{ project_path }}\derevitized\{{ sheetName }}_xrefed.dwg"
