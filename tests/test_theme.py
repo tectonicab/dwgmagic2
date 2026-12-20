@@ -54,3 +54,33 @@ def test_elide_path_keeps_root_and_leaf():
 
 def test_elide_path_leaves_short_paths_alone():
     assert elide_path(r"C:\proj", 40) == r"C:\proj"
+
+
+def test_tectonica_brand_assets_and_theme_json_are_bundled():
+    import json
+
+    assert theme.THEME_PATH.is_file()
+    data = json.loads(theme.THEME_PATH.read_text(encoding="utf-8"))
+    assert data["CTkFont"]["Windows"]["family"] == "Arial"
+    assert data["CTk"]["fg_color"][1] == theme.INK
+
+    for asset in (
+        "lockup-inline-black.png",
+        "lockup-inline-white.png",
+        "lockup-stacked-black.png",
+        "lockup-stacked-white.png",
+        "wordmark-black.png",
+        "wordmark-white.png",
+        "monogram-black.png",
+    ):
+        assert theme.asset_path(asset).is_file(), f"Missing brand asset: {asset}"
+
+
+def test_tectonica_brand_tokens_match_spec():
+    assert theme.INK == "#171717"
+    assert theme.WHITE == "#FFFFFF"
+    assert theme.STONE == "#57534E"
+    assert theme.LINE == "#D8D5D1"
+    assert theme.BAR == "#404040"
+    assert theme.pair("text") == ("#171717", "#FFFFFF")
+    assert theme.pair("text.muted") == ("#57534E", "#B9B4AC")

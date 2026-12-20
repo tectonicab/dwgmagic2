@@ -1,10 +1,10 @@
-"""Zone A — the project bar.
+"""Zone A — the TECTONICA brand header and project bar.
 
-Answers "what am I pointed at, and is the environment sane" in one strip:
-project identity, what the folder contains, and a single health pill that
-expands into the preflight detail. Collapsed by default, because
-everything-is-fine is the common case and does not deserve a third of the
-window the way the old sidebar gave it.
+Row 0 carries the official inline ``studio TECTONICA`` lockup, product name,
+environment readiness badge, and primary Open / Recent actions.
+Row 1 carries the active project identity, clickable path, and folder content
+chips, followed by a crisp 1px hairline rule separating the header from the
+workspace.
 """
 from __future__ import annotations
 
@@ -14,8 +14,9 @@ from pathlib import Path
 
 import customtkinter as ctk
 
+import dwgmagic
 from dwgmagic.gui import theme
-from dwgmagic.gui.widgets import Chip, Tooltip, elide_path
+from dwgmagic.gui.widgets import BrandMark, Chip, Divider, Tooltip, elide_path
 
 #: check key -> label shown in the expanded detail
 CHECKS = {
@@ -51,38 +52,78 @@ class ProjectBar(ctk.CTkFrame):
         self._files_open = False
         self._file_groups: dict[str, Sequence[str]] = {}
 
-        self.grid_columnconfigure(1, weight=1)
+        self.grid_columnconfigure(0, weight=1)
 
-        # --- Row 0: identity and actions -------------------------------
-        identity = ctk.CTkFrame(self, fg_color="transparent")
-        identity.grid(row=0, column=0, columnspan=3, sticky="ew", padx=14, pady=(10, 6))
-        identity.grid_columnconfigure(1, weight=1)
+        # --- Row 0: TECTONICA brand bar + environment pill + open actions ---
+        brand_row = ctk.CTkFrame(self, fg_color="transparent")
+        brand_row.grid(row=0, column=0, sticky="ew", padx=18, pady=(12, 10))
+        brand_row.grid_columnconfigure(1, weight=1)
 
-        self.name_label = ctk.CTkLabel(
-            identity, text="No project", font=ctk.CTkFont(size=16, weight="bold"), anchor="w"
+        brand_left = ctk.CTkFrame(brand_row, fg_color="transparent")
+        brand_left.grid(row=0, column=0, sticky="w")
+
+        self.brand_mark = BrandMark(
+            brand_left,
+            light_asset="lockup-inline-black.png",
+            dark_asset="lockup-inline-white.png",
+            bg_role="surface.raised",
+            fallback_text="studio TECTONICA",
         )
-        self.name_label.grid(row=0, column=0, sticky="w")
+        self.brand_mark.pack(side="left", pady=(1, 0))
 
-        self.path_label = ctk.CTkLabel(
-            identity,
-            text="",
-            font=ctk.CTkFont(size=11),
+        Divider(brand_left, orientation="vertical", role="border", height=16).pack(
+            side="left", padx=14
+        )
+
+        ctk.CTkLabel(
+            brand_left,
+            text="DWGMAGIC",
+            font=theme.font(12, weight="bold"),
+            text_color=theme.pair("text"),
+        ).pack(side="left")
+
+        ctk.CTkLabel(
+            brand_left,
+            text=f"v{dwgmagic.__version__}",
+            font=theme.font(11),
             text_color=theme.pair("text.muted"),
-            anchor="w",
-            cursor="hand2",
-        )
-        self.path_label.grid(row=0, column=1, sticky="w", padx=(10, 0))
-        self.path_label.bind("<Button-1>", lambda _e: self._on_reveal())
-        self._path_tooltip = Tooltip(self.path_label, "")
+        ).pack(side="left", padx=(6, 0))
 
-        actions = ctk.CTkFrame(identity, fg_color="transparent")
+        actions = ctk.CTkFrame(brand_row, fg_color="transparent")
         actions.grid(row=0, column=2, sticky="e")
-        self.open_button = ctk.CTkButton(actions, text="Open…", width=76, command=self._on_open)
+
+        self.health_pill = ctk.CTkButton(
+            actions,
+            text="Checking…",
+            width=114,
+            height=28,
+            corner_radius=2,
+            font=theme.font(11, weight="bold"),
+            command=self._toggle_detail,
+        )
+        self.health_pill.pack(side="left", padx=(0, 10))
+
+        self.open_button = ctk.CTkButton(
+            actions,
+            text="Open…",
+            width=78,
+            height=28,
+            corner_radius=2,
+            font=theme.font(11, weight="bold"),
+            fg_color=theme.pair("accent"),
+            hover_color=theme.pair("accent.hover"),
+            text_color=theme.pair("accent.text"),
+            command=self._on_open,
+        )
         self.open_button.pack(side="left", padx=(0, 6))
+
         self.recent_button = ctk.CTkButton(
             actions,
             text="Recent ▾",
             width=84,
+            height=28,
+            corner_radius=2,
+            font=theme.font(11),
             fg_color="transparent",
             border_width=1,
             border_color=theme.pair("border"),
@@ -92,59 +133,84 @@ class ProjectBar(ctk.CTkFrame):
         )
         self.recent_button.pack(side="left")
 
-        # --- Row 1: content chips + health pill -------------------------
-        strip = ctk.CTkFrame(self, fg_color="transparent")
-        strip.grid(row=1, column=0, columnspan=3, sticky="ew", padx=14, pady=(0, 10))
-        strip.grid_columnconfigure(0, weight=1)
+        # --- Row 1: hairline divider ---
+        Divider(self, role="border").grid(row=1, column=0, sticky="ew")
 
-        self.chip_row = ctk.CTkFrame(strip, fg_color="transparent")
-        self.chip_row.grid(row=0, column=0, sticky="w")
+        # --- Row 2: active project identity + content chips ---
+        project_row = ctk.CTkFrame(self, fg_color="transparent")
+        project_row.grid(row=2, column=0, sticky="ew", padx=18, pady=(8, 10))
+        project_row.grid_columnconfigure(1, weight=1)
+
+        self.name_label = ctk.CTkLabel(
+            project_row, text="No project open", font=theme.font(14, weight="bold"), anchor="w"
+        )
+        self.name_label.grid(row=0, column=0, sticky="w")
+
+        self.path_label = ctk.CTkLabel(
+            project_row,
+            text="",
+            font=theme.font(11),
+            text_color=theme.pair("text.muted"),
+            anchor="w",
+            cursor="hand2",
+        )
+        self.path_label.grid(row=0, column=1, sticky="w", padx=(12, 12))
+        self.path_label.bind("<Button-1>", lambda _e: self._on_reveal())
+        self._path_tooltip = Tooltip(self.path_label, "")
+
+        self.chip_row = ctk.CTkFrame(project_row, fg_color="transparent")
+        self.chip_row.grid(row=0, column=2, sticky="e")
         self._chips: list[Chip] = []
 
-        self.health_pill = ctk.CTkButton(
-            strip,
-            text="Checking…",
-            width=120,
-            height=26,
-            corner_radius=13,
-            command=self._toggle_detail,
+        # --- Row 3: expandable file list --------------------------------
+        self.files_frame = ctk.CTkFrame(
+            self,
+            fg_color=theme.pair("surface.sunken"),
+            border_width=1,
+            border_color=theme.pair("border"),
+            corner_radius=2,
         )
-        self.health_pill.grid(row=0, column=1, sticky="e")
-
-        # --- Row 2: expandable file list --------------------------------
-        self.files_frame = ctk.CTkFrame(self, fg_color=theme.pair("surface.sunken"))
         self.files_text = ctk.CTkTextbox(
-            self.files_frame, height=110, wrap="word", font=("Consolas", 11)
+            self.files_frame, height=110, wrap="word", font=(theme.MONO_FAMILY, 11)
         )
         self.files_text.pack(fill="both", expand=True, padx=8, pady=8)
         self.files_text.configure(state="disabled")
 
-        # --- Row 3: expandable preflight detail -------------------------
-        self.detail_frame = ctk.CTkFrame(self, fg_color=theme.pair("surface.sunken"))
+        # --- Row 4: expandable preflight detail -------------------------
+        self.detail_frame = ctk.CTkFrame(
+            self,
+            fg_color=theme.pair("surface.sunken"),
+            border_width=1,
+            border_color=theme.pair("border"),
+            corner_radius=2,
+        )
         self.detail_frame.grid_columnconfigure(1, weight=1)
         self._detail_labels: dict[str, ctk.CTkLabel] = {}
         for index, (key, label) in enumerate(CHECKS.items()):
             ctk.CTkLabel(
                 self.detail_frame,
                 text=f"{label}:",
-                font=ctk.CTkFont(size=11, weight="bold"),
+                font=theme.font(11, weight="bold"),
                 anchor="w",
-            ).grid(row=index, column=0, sticky="w", padx=(12, 8), pady=2)
+            ).grid(row=index, column=0, sticky="w", padx=(12, 8), pady=(6 if index == 0 else 2, 2))
             value = ctk.CTkLabel(
-                self.detail_frame, text="—", font=ctk.CTkFont(size=11), anchor="w", justify="left"
+                self.detail_frame, text="—", font=theme.font(11), anchor="w", justify="left"
             )
-            value.grid(row=index, column=1, sticky="w", pady=2)
+            value.grid(row=index, column=1, sticky="w", pady=(6 if index == 0 else 2, 2))
             self._detail_labels[key] = value
 
         detail_actions = ctk.CTkFrame(self.detail_frame, fg_color="transparent")
-        detail_actions.grid(row=len(CHECKS), column=0, columnspan=2, sticky="w", padx=12, pady=(4, 10))
+        detail_actions.grid(row=len(CHECKS), column=0, columnspan=2, sticky="w", padx=12, pady=(6, 10))
         self.fix_button = ctk.CTkButton(
             detail_actions,
             text="Fix trusted path",
             width=130,
             height=26,
+            corner_radius=2,
+            font=theme.font(11, weight="bold"),
             fg_color=theme.pair("warning"),
             hover_color=theme.pair("warning.hover"),
+            text_color=("#FFFFFF", "#FFFFFF"),
             command=self._on_fix_trusted,
         )
         self.recheck_button = ctk.CTkButton(
@@ -152,26 +218,34 @@ class ProjectBar(ctk.CTkFrame):
             text="Re-check",
             width=90,
             height=26,
+            corner_radius=2,
+            font=theme.font(11),
             fg_color="transparent",
             border_width=1,
             border_color=theme.pair("border"),
             text_color=theme.pair("text"),
-            hover_color=theme.pair("surface.sunken"),
+            hover_color=theme.pair("surface.raised"),
             command=self._on_recheck,
         )
         self.recheck_button.pack(side="left")
+
+        # --- Row 5: bottom hairline separating header from workspace ---
+        Divider(self, role="border").grid(row=5, column=0, sticky="ew")
+
+    def apply_theme(self) -> None:
+        self.brand_mark.apply_theme()
 
     # -- project identity -------------------------------------------------
     def set_project(self, project: Path | None) -> None:
         self._project = project
         if project is None:
-            self.name_label.configure(text="No project")
+            self.name_label.configure(text="No project open")
             self.path_label.configure(text="")
             self._path_tooltip.set_text("")
             self._set_chips([])
             return
         self.name_label.configure(text=project.name)
-        self.path_label.configure(text=elide_path(project, 70))
+        self.path_label.configure(text=elide_path(project, 66))
         self._path_tooltip.set_text(f"{project}\n(click to open in Explorer)")
 
     def set_recent(self, recent: Sequence[str]) -> None:
@@ -232,7 +306,7 @@ class ProjectBar(ctk.CTkFrame):
                 role=role,
                 command=self._toggle_files if self._file_groups else None,
             )
-            chip.pack(side="left", padx=(0, 6))
+            chip.pack(side="left", padx=(6, 0))
             self._chips.append(chip)
 
     def _toggle_files(self) -> None:
@@ -247,7 +321,7 @@ class ProjectBar(ctk.CTkFrame):
             self.files_text.delete("1.0", tk.END)
             self.files_text.insert("1.0", "\n".join(body).rstrip())
             self.files_text.configure(state="disabled")
-            self.files_frame.grid(row=2, column=0, columnspan=3, sticky="ew", padx=14, pady=(0, 10))
+            self.files_frame.grid(row=3, column=0, sticky="ew", padx=18, pady=(0, 10))
         else:
             self.files_frame.grid_forget()
 
@@ -261,7 +335,7 @@ class ProjectBar(ctk.CTkFrame):
                 text_color=(
                     theme.pair("text.muted")
                     if ok is None
-                    else theme.pair("success" if ok else "danger")
+                    else theme.pair("status.completed" if ok else "status.failed")
                 ),
             )
         self._refresh_pill()
@@ -277,12 +351,20 @@ class ProjectBar(ctk.CTkFrame):
             blocked = self._checks.get("plugin", {}).get("ok") is False
             text = "✗ Blocked" if blocked else f"⚠ {failures} issue{'s' if failures > 1 else ''}"
             role = "danger" if blocked else "warning"
-        self.health_pill.configure(
-            text=text,
-            fg_color=theme.pair(role) if role != "text.muted" else theme.pair("surface.sunken"),
-            hover_color=theme.pair(f"{role}.hover") if role in {"success", "warning", "danger"} else theme.pair("surface.sunken"),
-            text_color=theme.pair("text.inverted") if role != "text.muted" else theme.pair("text.muted"),
-        )
+        if role == "text.muted":
+            self.health_pill.configure(
+                text=text,
+                fg_color=theme.pair("surface.sunken"),
+                hover_color=theme.pair("border"),
+                text_color=theme.pair("text.muted"),
+            )
+        else:
+            self.health_pill.configure(
+                text=text,
+                fg_color=theme.pair(role),
+                hover_color=theme.pair(f"{role}.hover"),
+                text_color=("#FFFFFF", "#FFFFFF"),
+            )
         # The fix action only makes sense while the trusted check is fixable.
         trusted = self._checks.get("trusted", {})
         if trusted.get("fixable"):
@@ -302,7 +384,7 @@ class ProjectBar(ctk.CTkFrame):
     def _toggle_detail(self) -> None:
         self._detail_open = not self._detail_open
         if self._detail_open:
-            self.detail_frame.grid(row=3, column=0, columnspan=3, sticky="ew", padx=14, pady=(0, 10))
+            self.detail_frame.grid(row=4, column=0, sticky="ew", padx=18, pady=(0, 10))
         else:
             self.detail_frame.grid_forget()
 

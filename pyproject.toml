@@ -40,7 +40,7 @@ version = { attr = "dwgmagic.__version__" }
 include = ["dwgmagic*"]
 
 [tool.setuptools.package-data]
-dwgmagic = ["templates/*.tmpl"]
+dwgmagic = ["templates/*.tmpl", "gui/assets/*.png", "gui/assets/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

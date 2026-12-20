@@ -1,10 +1,8 @@
 """Zone B — the run plan before the click, the live header during the run.
 
 Pressing Run is destructive: on a rerun it removes everything in the project
-root that is not ``originals/``, the archives, ``logs/`` or a config file. That was
-previously a zero-information trigger — the confirmation dialog that stood in
-for it was removed, and the data was only ever logged *after* the run started.
-Here it is on screen, before the click.
+root that is not ``originals/``, the archives, ``logs/`` or a config file.
+Here it is on screen, before the click, styled in the TECTONICA system.
 """
 from __future__ import annotations
 
@@ -35,7 +33,14 @@ class RunPanel(ctk.CTkFrame):
         on_manual_merge: Callable[[], None] | None = None,
         **kwargs,
     ) -> None:
-        super().__init__(master, corner_radius=8, fg_color=theme.pair("surface.raised"), **kwargs)
+        super().__init__(
+            master,
+            corner_radius=2,
+            border_width=1,
+            border_color=theme.pair("border"),
+            fg_color=theme.pair("surface.raised"),
+            **kwargs,
+        )
         self._on_run = on_run
         self._manual_merge_available = False
         self._started: float | None = None
@@ -49,30 +54,32 @@ class RunPanel(ctk.CTkFrame):
 
         # Header line: phase/status on the left, actions on the right.
         header = ctk.CTkFrame(self, fg_color="transparent")
-        header.grid(row=0, column=0, sticky="ew", padx=14, pady=(12, 6))
+        header.grid(row=0, column=0, sticky="ew", padx=16, pady=(12, 8))
         header.grid_columnconfigure(1, weight=1)
 
         self.phase_label = ctk.CTkLabel(
-            header, text="Ready", font=ctk.CTkFont(size=15, weight="bold"), anchor="w"
+            header, text="Ready", font=theme.font(14, weight="bold"), anchor="w"
         )
         self.phase_label.grid(row=0, column=0, sticky="w")
 
         self.timing_label = ctk.CTkLabel(
             header,
             text="",
-            font=ctk.CTkFont(size=12),
+            font=theme.font(11),
             text_color=theme.pair("text.muted"),
             anchor="w",
         )
-        self.timing_label.grid(row=0, column=1, sticky="w", padx=(12, 0))
+        self.timing_label.grid(row=0, column=1, sticky="w", padx=(14, 0))
 
         buttons = ctk.CTkFrame(header, fg_color="transparent")
         buttons.grid(row=0, column=2, sticky="e")
         self.options_button = ctk.CTkButton(
             buttons,
             text="Options",
-            width=80,
+            width=82,
             height=32,
+            corner_radius=2,
+            font=theme.font(11),
             fg_color="transparent",
             border_width=1,
             border_color=theme.pair("border"),
@@ -86,21 +93,25 @@ class RunPanel(ctk.CTkFrame):
             text="Manual Merge",
             width=116,
             height=32,
+            corner_radius=2,
+            font=theme.font(11, weight="bold"),
             fg_color="transparent",
             border_width=1,
-            border_color=theme.pair("accent"),
-            text_color=theme.pair("accent"),
+            border_color=theme.pair("info"),
+            text_color=theme.pair("info"),
             hover_color=theme.pair("surface.sunken"),
             command=on_manual_merge,
         )
         self.run_button = ctk.CTkButton(
             buttons,
             text="▶  Run",
-            width=120,
-            height=36,
-            font=ctk.CTkFont(size=14, weight="bold"),
+            width=118,
+            height=34,
+            corner_radius=2,
+            font=theme.font(13, weight="bold"),
             fg_color=theme.pair("success"),
             hover_color=theme.pair("success.hover"),
+            text_color=("#FFFFFF", "#FFFFFF"),
             command=self._on_run,
         )
         self.run_button.pack(side="left")
@@ -108,28 +119,31 @@ class RunPanel(ctk.CTkFrame):
             buttons,
             text="■  Cancel",
             width=110,
-            height=36,
+            height=34,
+            corner_radius=2,
+            font=theme.font(12, weight="bold"),
             fg_color=theme.pair("danger"),
             hover_color=theme.pair("danger.hover"),
+            text_color=("#FFFFFF", "#FFFFFF"),
             command=on_cancel,
         )
 
-        # Progress bar, shown only while running.
-        self.progress = ctk.CTkProgressBar(self)
+        # Progress bar, shown only while running — sleek architectural rule.
+        self.progress = ctk.CTkProgressBar(self, height=4, corner_radius=0)
         self.progress.set(0)
 
         # The plan / reason surface.
         self.body = ctk.CTkFrame(self, fg_color="transparent")
-        self.body.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 12))
+        self.body.grid(row=2, column=0, sticky="ew", padx=16, pady=(0, 12))
         self.body.grid_columnconfigure(0, weight=1)
         self.body.grid_columnconfigure(1, weight=1)
 
         self.produces_label = ctk.CTkLabel(
-            self.body, text="", font=ctk.CTkFont(size=11), anchor="nw", justify="left"
+            self.body, text="", font=theme.font(11), anchor="nw", justify="left"
         )
         self.produces_label.grid(row=0, column=0, sticky="nw", padx=(0, 16))
         self.deletes_label = ctk.CTkLabel(
-            self.body, text="", font=ctk.CTkFont(size=11), anchor="nw", justify="left"
+            self.body, text="", font=theme.font(11), anchor="nw", justify="left"
         )
         self.deletes_label.grid(row=0, column=1, sticky="nw")
 
@@ -154,7 +168,7 @@ class RunPanel(ctk.CTkFrame):
             shown_produces.append(f"…and {extra_produces} more")
         produces = "\n".join(f"    {name}" for name in shown_produces)
         self.produces_label.configure(
-            text=f"Will create / overwrite:\n{produces}" if produces else "",
+            text=f"WILL CREATE / OVERWRITE\n{produces}" if produces else "",
             text_color=theme.pair("text.muted"),
         )
 
@@ -165,11 +179,11 @@ class RunPanel(ctk.CTkFrame):
                 shown.append(f"…and {extra} more")
             listing = "\n".join(f"    {name}" for name in shown)
             self.deletes_label.configure(
-                text=f"Will DELETE first:\n{listing}", text_color=theme.pair("danger")
+                text=f"WILL DELETE FIRST\n{listing}", text_color=theme.pair("status.failed")
             )
         else:
             self.deletes_label.configure(
-                text="Will delete: nothing", text_color=theme.pair("text.muted")
+                text="WILL DELETE: nothing", text_color=theme.pair("text.muted")
             )
 
     def set_enabled(self, enabled: bool, *, reason: str = "") -> None:
@@ -200,7 +214,7 @@ class RunPanel(ctk.CTkFrame):
         self.cancel_button.pack(side="left")
         self.options_button.configure(state="disabled")
         self.progress.set(0)
-        self.progress.grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 8))
+        self.progress.grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 10))
         self.produces_label.configure(text="")
         self.deletes_label.configure(text="")
         self.set_phase("Starting…")
@@ -245,23 +259,17 @@ class RunPanel(ctk.CTkFrame):
         parts = []
         if self._started is not None:
             elapsed = int(time.monotonic() - self._started)
-            parts.append(f"⏱ {elapsed // 60}:{elapsed % 60:02d}")
+            parts.append(f"{elapsed // 60}:{elapsed % 60:02d}")
         eta = self._estimate_remaining()
         if eta is not None:
             parts.append(f"ETA ~{int(eta) // 60}:{int(eta) % 60:02d}")
         if detail:
             parts.append(detail)
         if parts:
-            self.timing_label.configure(text="   ".join(parts))
+            self.timing_label.configure(text="  ·  ".join(parts))
 
     def _estimate_remaining(self) -> float | None:
-        """Mean completed-job duration projected over what is left.
-
-        Only meaningful once the total is fixed and some jobs have finished,
-        which is exactly what the up-front job plan provides. Jobs run
-        ``workers`` at a time, so what is left takes that many fewer rounds;
-        ignoring it overstated the ETA by the parallelism factor.
-        """
+        """Mean completed-job duration projected over what is left."""
 
         if not self._durations or self._total_jobs <= 0:
             return None

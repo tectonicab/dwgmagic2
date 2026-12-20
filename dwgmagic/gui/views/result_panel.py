@@ -1,12 +1,4 @@
-"""Zone D — the run result, with the artefacts reachable.
-
-Replaces the old end-of-run modal. That modal was unresizable and uncopyable,
-and whether to show it at all was decided by string-sniffing the formatted
-summary (``line.startswith(("  ✗", "Stage")) or "FAILED" in line``) — so any
-wording change silently broke failure detection. ``build_manifest`` already
-returns exactly this information as structured data, so that is what drives
-this panel.
-"""
+"""Zone D — the run result, with the artefacts reachable."""
 from __future__ import annotations
 
 import json
@@ -17,7 +9,7 @@ from typing import Any
 import customtkinter as ctk
 
 from dwgmagic.gui import theme
-from dwgmagic.gui.widgets import copy_to_clipboard, open_path, reveal_path
+from dwgmagic.gui.widgets import Divider, copy_to_clipboard, open_path, reveal_path
 
 
 def _format_size(size: int | None) -> str:
@@ -40,7 +32,14 @@ class ResultPanel(ctk.CTkFrame):
         on_manual_merge: Callable[[], None] | None = None,
         **kwargs,
     ) -> None:
-        super().__init__(master, corner_radius=8, fg_color=theme.pair("surface.raised"), **kwargs)
+        super().__init__(
+            master,
+            corner_radius=2,
+            border_width=1,
+            border_color=theme.pair("border"),
+            fg_color=theme.pair("surface.raised"),
+            **kwargs,
+        )
         self._on_show_job = on_show_job
         self._on_retry_failed = on_retry_failed
         self._on_manual_merge = on_manual_merge
@@ -50,16 +49,18 @@ class ResultPanel(ctk.CTkFrame):
         self.grid_columnconfigure(0, weight=1)
 
         self.headline = ctk.CTkLabel(
-            self, text="", font=ctk.CTkFont(size=15, weight="bold"), anchor="w"
+            self, text="", font=theme.font(14, weight="bold"), anchor="w"
         )
-        self.headline.grid(row=0, column=0, sticky="w", padx=14, pady=(12, 6))
+        self.headline.grid(row=0, column=0, sticky="w", padx=16, pady=(12, 6))
 
         self.rows = ctk.CTkFrame(self, fg_color="transparent")
-        self.rows.grid(row=1, column=0, sticky="ew", padx=14)
+        self.rows.grid(row=1, column=0, sticky="ew", padx=16)
         self.rows.grid_columnconfigure(0, weight=1)
 
+        Divider(self, role="border").grid(row=2, column=0, sticky="ew", padx=16, pady=(8, 0))
+
         self.actions = ctk.CTkFrame(self, fg_color="transparent")
-        self.actions.grid(row=2, column=0, sticky="w", padx=14, pady=(8, 12))
+        self.actions.grid(row=3, column=0, sticky="w", padx=16, pady=(8, 12))
 
     # ----------------------------------------------------------------------
     def clear(self) -> None:
@@ -91,19 +92,18 @@ class ResultPanel(ctk.CTkFrame):
 
         if cancelled:
             self.headline.configure(
-                text="■  Run cancelled", text_color=theme.pair("warning")
+                text="■  Run cancelled", text_color=theme.pair("status.running")
             )
         elif succeeded:
             duration = f" in {int(elapsed) // 60}:{int(elapsed) % 60:02d}" if elapsed else ""
             if failed_jobs:
-                # continue_on_error: the run finished, but not every job did.
                 self.headline.configure(
                     text=f"⚠  Run completed{duration} — {len(failed_jobs)} of {len(jobs)} jobs failed",
-                    text_color=theme.pair("warning"),
+                    text_color=theme.pair("status.running"),
                 )
             else:
                 self.headline.configure(
-                    text=f"✓  Run completed{duration}", text_color=theme.pair("success")
+                    text=f"✓  Run completed{duration}", text_color=theme.pair("status.completed")
                 )
         else:
             if failed_jobs:
@@ -113,7 +113,7 @@ class ResultPanel(ctk.CTkFrame):
                     (s for s in manifest.get("stages") or [] if not s.get("succeeded")), None
                 )
                 text = f"✗  Stage '{stage['name']}' failed" if stage else "✗  Run failed"
-            self.headline.configure(text=text, text_color=theme.pair("danger"))
+            self.headline.configure(text=text, text_color=theme.pair("status.failed"))
 
         if succeeded or not failed_jobs:
             self._render_deliverables(manifest)
@@ -136,15 +136,15 @@ class ResultPanel(ctk.CTkFrame):
             ctk.CTkLabel(
                 row,
                 text=f"{'✓' if exists else '✗'}  {path.name}",
-                font=ctk.CTkFont(size=12),
-                text_color=theme.pair("success" if exists else "danger"),
+                font=theme.font(12),
+                text_color=theme.pair("status.completed" if exists else "status.failed"),
                 anchor="w",
                 width=280,
             ).pack(side="left")
             ctk.CTkLabel(
                 row,
                 text=_format_size(entry.get("size_bytes")),
-                font=ctk.CTkFont(size=11),
+                font=theme.font(11),
                 text_color=theme.pair("text.muted"),
                 width=90,
                 anchor="w",
@@ -164,15 +164,15 @@ class ResultPanel(ctk.CTkFrame):
             ctk.CTkLabel(
                 row,
                 text=f"✗  {name}",
-                font=ctk.CTkFont(size=12),
-                text_color=theme.pair("danger"),
+                font=theme.font(12),
+                text_color=theme.pair("status.failed"),
                 anchor="w",
                 width=280,
             ).pack(side="left")
             ctk.CTkLabel(
                 row,
                 text=str(reason)[:80],
-                font=ctk.CTkFont(size=11),
+                font=theme.font(11),
                 text_color=theme.pair("text.muted"),
                 anchor="w",
             ).pack(side="left", padx=(0, 8))
@@ -183,7 +183,7 @@ class ResultPanel(ctk.CTkFrame):
             ctk.CTkLabel(
                 self.rows,
                 text=f"…and {len(failed_jobs) - 12} more (see the work view)",
-                font=ctk.CTkFont(size=11),
+                font=theme.font(11),
                 text_color=theme.pair("text.muted"),
                 anchor="w",
             ).pack(fill="x", pady=2)
@@ -202,9 +202,11 @@ class ResultPanel(ctk.CTkFrame):
                 command=self._on_retry_failed,
                 height=26,
                 width=116,
+                corner_radius=2,
                 fg_color=theme.pair("warning"),
                 hover_color=theme.pair("warning.hover"),
-                font=ctk.CTkFont(size=11, weight="bold"),
+                text_color=("#FFFFFF", "#FFFFFF"),
+                font=theme.font(11, weight="bold"),
             ).pack(side="left", padx=(0, 6))
         if can_manual_merge and self._on_manual_merge is not None:
             ctk.CTkButton(
@@ -213,12 +215,13 @@ class ResultPanel(ctk.CTkFrame):
                 command=self._on_manual_merge,
                 height=26,
                 width=165,
+                corner_radius=2,
                 fg_color="transparent",
                 border_width=1,
-                border_color=theme.pair("accent"),
-                text_color=theme.pair("accent"),
+                border_color=theme.pair("info"),
+                text_color=theme.pair("info"),
                 hover_color=theme.pair("surface.sunken"),
-                font=ctk.CTkFont(size=11, weight="bold"),
+                font=theme.font(11, weight="bold"),
             ).pack(side="left", padx=(0, 6))
         if self._logs_dir is not None:
             self._small_button(
@@ -239,12 +242,13 @@ class ResultPanel(ctk.CTkFrame):
             command=command,
             height=26,
             width=max(70, 9 * len(text)),
+            corner_radius=2,
             fg_color="transparent",
             border_width=1,
             border_color=theme.pair("border"),
             text_color=theme.pair("text"),
             hover_color=theme.pair("surface.sunken"),
-            font=ctk.CTkFont(size=11),
+            font=theme.font(11),
         )
 
     def _copy_report(self, manifest: dict[str, Any]) -> None:

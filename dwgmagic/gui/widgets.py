@@ -65,6 +65,88 @@ def copy_to_clipboard(widget: tk.Misc, text: str) -> None:
         pass
 
 
+class Divider(ctk.CTkFrame):
+    """Crisp 1px architectural hairline rule."""
+
+    def __init__(
+        self,
+        master,
+        *,
+        orientation: str = "horizontal",
+        role: str = "border",
+        thickness: int = 1,
+        **kwargs,
+    ) -> None:
+        if orientation == "vertical":
+            kwargs.setdefault("width", thickness)
+        else:
+            kwargs.setdefault("height", thickness)
+        super().__init__(
+            master,
+            corner_radius=0,
+            fg_color=theme.pair(role),
+            **kwargs,
+        )
+
+
+class BrandMark(tk.Label):
+    """Displays an official TECTONICA rasterised vector lockup.
+
+    Automatically swaps between black (Light mode) and white (Dark mode)
+    PNGs when :meth:`apply_theme` is called, using native ``tk.PhotoImage``
+    so no Pillow dependency is required at runtime.
+    """
+
+    def __init__(
+        self,
+        master,
+        *,
+        light_asset: str,
+        dark_asset: str,
+        bg_role: str = "surface.raised",
+        fallback_text: str = "TECTONICA",
+        **kwargs,
+    ) -> None:
+        self._bg_role = bg_role
+        self._light_img = self._load_image(light_asset)
+        self._dark_img = self._load_image(dark_asset)
+        self._fallback_text = fallback_text
+        super().__init__(
+            master,
+            borderwidth=0,
+            highlightthickness=0,
+            padx=0,
+            pady=0,
+            **kwargs,
+        )
+        self.apply_theme()
+
+    @staticmethod
+    def _load_image(filename: str) -> tk.PhotoImage | None:
+        path = theme.asset_path(filename)
+        if not path.is_file():
+            return None
+        try:
+            return tk.PhotoImage(file=str(path))
+        except tk.TclError:  # pragma: no cover
+            return None
+
+    def apply_theme(self) -> None:
+        bg = theme.color(self._bg_role)
+        img = self._dark_img if theme.is_dark() else self._light_img
+        if img is not None:
+            self.configure(image=img, text="", background=bg)
+            self._current_img = img  # prevent garbage collection
+        else:
+            self.configure(
+                image="",
+                text=self._fallback_text,
+                foreground=theme.color("text"),
+                background=bg,
+                font=(theme.FONT_FAMILY, 11, "bold"),
+            )
+
+
 class Tooltip:
     """Minimal hover tooltip; Tk has none built in."""
 
@@ -95,9 +177,9 @@ class Tooltip:
                 foreground=theme.color("text"),
                 relief="solid",
                 borderwidth=1,
-                font=("Segoe UI", 9),
-                padx=6,
-                pady=3,
+                font=(theme.FONT_FAMILY, 9),
+                padx=8,
+                pady=4,
             )
             label.pack()
             self._window = window
@@ -114,7 +196,7 @@ class Tooltip:
 
 
 class Chip(ctk.CTkButton):
-    """A compact, low-emphasis pill used for counts and filters."""
+    """A compact, low-emphasis architectural tag used for counts and filters."""
 
     def __init__(
         self,
@@ -132,13 +214,13 @@ class Chip(ctk.CTkButton):
             height=24,
             # CTkButton defaults to 140px; a chip must hug its label.
             width=max(52, 8 * len(text) + 20),
-            corner_radius=12,
+            corner_radius=2,
             border_width=1,
             fg_color="transparent",
             border_color=theme.pair("border"),
             text_color=theme.pair(role),
             hover_color=theme.pair("surface.sunken"),
-            font=ctk.CTkFont(size=11),
+            font=theme.font(11),
             **kwargs,
         )
         self._role = role
@@ -148,14 +230,16 @@ class Chip(ctk.CTkButton):
             self._role = role
         self.configure(
             border_color=theme.pair("accent") if active else theme.pair("border"),
-            text_color=theme.pair("text") if active else theme.pair(self._role),
-            fg_color=theme.pair("surface.sunken") if active else "transparent",
-            hover_color=theme.pair("surface.sunken"),
+            text_color=theme.pair("accent.text") if active else theme.pair(self._role),
+            fg_color=theme.pair("accent") if active else "transparent",
+            hover_color=theme.pair("accent.hover") if active else theme.pair("surface.sunken"),
         )
 
 
 __all__ = [
+    "BrandMark",
     "Chip",
+    "Divider",
     "Tooltip",
     "copy_to_clipboard",
     "elide_path",

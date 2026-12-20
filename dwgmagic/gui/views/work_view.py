@@ -76,7 +76,13 @@ class WorkView(ctk.CTkFrame):
         paned.grid(row=1, column=0, columnspan=2, sticky="nsew")
         self._paned = paned
 
-        tree_frame = ctk.CTkFrame(paned, fg_color=theme.pair("surface.raised"))
+        tree_frame = ctk.CTkFrame(
+            paned,
+            fg_color=theme.pair("surface.raised"),
+            border_width=1,
+            border_color=theme.pair("border"),
+            corner_radius=2,
+        )
         paned.add(tree_frame, minsize=360, width=540)
         # PanedWindow ignores the requested width until it is mapped.
         self.after(120, lambda: self._place_sash(540))
@@ -106,36 +112,49 @@ class WorkView(ctk.CTkFrame):
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
 
         # --- detail --------------------------------------------------------
-        detail = ctk.CTkFrame(paned, fg_color=theme.pair("surface.raised"))
+        detail = ctk.CTkFrame(
+            paned,
+            fg_color=theme.pair("surface.raised"),
+            border_width=1,
+            border_color=theme.pair("border"),
+            corner_radius=2,
+        )
         paned.add(detail, minsize=260)
 
         head = ctk.CTkFrame(detail, fg_color="transparent")
-        head.pack(fill="x", padx=10, pady=(10, 4))
+        head.pack(fill="x", padx=12, pady=(10, 4))
         self.detail_title = ctk.CTkLabel(
-            head, text="—", font=ctk.CTkFont(size=13, weight="bold"), anchor="w"
+            head, text="—", font=theme.font(13, weight="bold"), anchor="w"
         )
         self.detail_title.pack(side="left")
         self.detail_status = ctk.CTkLabel(
-            head, text="", font=ctk.CTkFont(size=11), text_color=theme.pair("text.muted")
+            head, text="", font=theme.font(11), text_color=theme.pair("text.muted")
         )
         self.detail_status.pack(side="left", padx=(10, 0))
 
         self.detail_actions = ctk.CTkFrame(detail, fg_color="transparent")
-        self.detail_actions.pack(fill="x", padx=10)
+        self.detail_actions.pack(fill="x", padx=12)
         self.open_log_button = ctk.CTkButton(
             self.detail_actions, text="Open job log", width=110, height=26,
+            corner_radius=2,
+            font=theme.font(11, weight="bold"),
+            fg_color=theme.pair("accent"),
+            hover_color=theme.pair("accent.hover"),
+            text_color=theme.pair("accent.text"),
             command=self._open_job_log,
         )
         self.copy_button = ctk.CTkButton(
             self.detail_actions, text="Copy output", width=110, height=26,
+            corner_radius=2,
+            font=theme.font(11),
             fg_color="transparent", border_width=1,
             border_color=theme.pair("border"), text_color=theme.pair("text"),
             hover_color=theme.pair("surface.sunken"),
             command=self._copy_output,
         )
 
-        self.output = ctk.CTkTextbox(detail, wrap="none", font=("Consolas", 11))
-        self.output.pack(fill="both", expand=True, padx=10, pady=(6, 10))
+        self.output = ctk.CTkTextbox(detail, wrap="none", font=(theme.MONO_FAMILY, 11))
+        self.output.pack(fill="both", expand=True, padx=12, pady=(6, 12))
         self.output.configure(state="disabled")
 
         self.apply_theme()
@@ -156,16 +175,20 @@ class WorkView(ctk.CTkFrame):
             fieldbackground=theme.color("tree.background"),
             borderwidth=0,
             rowheight=26,
-            font=("Segoe UI", 10),
+            font=(theme.FONT_FAMILY, 10),
         )
-        self.style.map("Treeview", background=[("selected", theme.color("tree.selected"))])
+        self.style.map(
+            "Treeview",
+            background=[("selected", theme.color("tree.selected"))],
+            foreground=[("selected", theme.color("tree.selected_text"))],
+        )
         self.style.configure(
             "Treeview.Heading",
             background=theme.color("tree.heading"),
             foreground=theme.color("tree.foreground"),
             relief="flat",
-            font=("Segoe UI", 10, "bold"),
-            padding=(6, 4),
+            font=(theme.FONT_FAMILY, 10, "bold"),
+            padding=(8, 5),
         )
         for status in theme.STATUS_KEYS:
             self.tree.tag_configure(f"status:{status}", foreground=theme.status_color(status))

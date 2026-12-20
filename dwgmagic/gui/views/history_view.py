@@ -46,7 +46,7 @@ class HistoryView(ctk.CTkFrame):
         self.summary_label = ctk.CTkLabel(
             bar,
             text="No run history yet",
-            font=ctk.CTkFont(size=11),
+            font=theme.font(11),
             text_color=theme.pair("text.muted"),
             anchor="w",
         )
@@ -62,7 +62,13 @@ class HistoryView(ctk.CTkFrame):
         paned.grid(row=1, column=0, sticky="nsew")
         self._paned = paned
 
-        tree_frame = ctk.CTkFrame(paned, fg_color=theme.pair("surface.raised"))
+        tree_frame = ctk.CTkFrame(
+            paned,
+            fg_color=theme.pair("surface.raised"),
+            border_width=1,
+            border_color=theme.pair("border"),
+            corner_radius=2,
+        )
         paned.add(tree_frame, minsize=340, width=480)
 
         self.tree = ttk.Treeview(
@@ -88,23 +94,31 @@ class HistoryView(ctk.CTkFrame):
         self.tree.pack(side="left", fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
 
-        detail = ctk.CTkFrame(paned, fg_color=theme.pair("surface.raised"))
+        detail = ctk.CTkFrame(
+            paned,
+            fg_color=theme.pair("surface.raised"),
+            border_width=1,
+            border_color=theme.pair("border"),
+            corner_radius=2,
+        )
         paned.add(detail, minsize=260)
 
         head = ctk.CTkFrame(detail, fg_color="transparent")
-        head.pack(fill="x", padx=10, pady=(10, 4))
+        head.pack(fill="x", padx=12, pady=(10, 4))
         self.detail_title = ctk.CTkLabel(
-            head, text="Select a run", font=ctk.CTkFont(size=13, weight="bold"), anchor="w"
+            head, text="Select a run", font=theme.font(13, weight="bold"), anchor="w"
         )
         self.detail_title.pack(side="left")
 
         actions = ctk.CTkFrame(detail, fg_color="transparent")
-        actions.pack(fill="x", padx=10, pady=(0, 6))
+        actions.pack(fill="x", padx=12, pady=(0, 6))
         self.open_manifest_btn = ctk.CTkButton(
             actions,
             text="Open manifest",
             width=110,
             height=26,
+            corner_radius=2,
+            font=theme.font(11),
             fg_color="transparent",
             border_width=1,
             border_color=theme.pair("border"),
@@ -117,6 +131,8 @@ class HistoryView(ctk.CTkFrame):
             text="Open run log",
             width=100,
             height=26,
+            corner_radius=2,
+            font=theme.font(11),
             fg_color="transparent",
             border_width=1,
             border_color=theme.pair("border"),
@@ -129,6 +145,8 @@ class HistoryView(ctk.CTkFrame):
             text="Copy JSON",
             width=90,
             height=26,
+            corner_radius=2,
+            font=theme.font(11),
             fg_color="transparent",
             border_width=1,
             border_color=theme.pair("border"),
@@ -137,8 +155,8 @@ class HistoryView(ctk.CTkFrame):
             command=self._copy_json,
         )
 
-        self.detail_text = ctk.CTkTextbox(detail, wrap="word", font=("Consolas", 11))
-        self.detail_text.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self.detail_text = ctk.CTkTextbox(detail, wrap="word", font=(theme.MONO_FAMILY, 11))
+        self.detail_text.pack(fill="both", expand=True, padx=12, pady=(0, 12))
         self.detail_text.configure(state="disabled")
 
         self.apply_theme()

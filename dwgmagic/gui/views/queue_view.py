@@ -40,6 +40,8 @@ class QueueView(ctk.CTkFrame):
             text="+ Add folder…",
             width=110,
             height=28,
+            corner_radius=2,
+            font=theme.font(11),
             fg_color="transparent",
             border_width=1,
             border_color=theme.pair("border"),
@@ -54,6 +56,8 @@ class QueueView(ctk.CTkFrame):
             text="Remove",
             width=80,
             height=28,
+            corner_radius=2,
+            font=theme.font(11),
             fg_color="transparent",
             border_width=1,
             border_color=theme.pair("border"),
@@ -68,6 +72,8 @@ class QueueView(ctk.CTkFrame):
             text="Clear",
             width=70,
             height=28,
+            corner_radius=2,
+            font=theme.font(11),
             fg_color="transparent",
             border_width=1,
             border_color=theme.pair("border"),
@@ -80,7 +86,7 @@ class QueueView(ctk.CTkFrame):
         self.summary_label = ctk.CTkLabel(
             bar,
             text="Drop multiple folders or click + Add folder… to build a batch queue",
-            font=ctk.CTkFont(size=11),
+            font=theme.font(11),
             text_color=theme.pair("text.muted"),
             anchor="w",
         )
@@ -91,8 +97,11 @@ class QueueView(ctk.CTkFrame):
             text="Stop queue",
             width=100,
             height=28,
+            corner_radius=2,
+            font=theme.font(11, weight="bold"),
             fg_color=theme.pair("danger"),
             hover_color=theme.pair("danger.hover"),
+            text_color=("#FFFFFF", "#FFFFFF"),
             command=on_stop_queue,
         )
         self.run_button = ctk.CTkButton(
@@ -100,14 +109,22 @@ class QueueView(ctk.CTkFrame):
             text="▶  Run Queue",
             width=120,
             height=28,
-            font=ctk.CTkFont(size=12, weight="bold"),
+            corner_radius=2,
+            font=theme.font(12, weight="bold"),
             fg_color=theme.pair("success"),
             hover_color=theme.pair("success.hover"),
+            text_color=("#FFFFFF", "#FFFFFF"),
             command=on_run_queue,
         )
         self.run_button.pack(side="right")
 
-        tree_frame = ctk.CTkFrame(self, fg_color=theme.pair("surface.raised"))
+        tree_frame = ctk.CTkFrame(
+            self,
+            fg_color=theme.pair("surface.raised"),
+            border_width=1,
+            border_color=theme.pair("border"),
+            corner_radius=2,
+        )
         tree_frame.grid(row=1, column=0, sticky="nsew")
 
         self.tree = ttk.Treeview(

@@ -50,6 +50,7 @@ from dwgmagic.gui.views.queue_view import QueueView
 from dwgmagic.gui.views.result_panel import ResultPanel
 from dwgmagic.gui.views.run_panel import RunPanel
 from dwgmagic.gui.views.work_view import WorkView
+from dwgmagic.gui.widgets import BrandMark, Divider, copy_to_clipboard
 from dwgmagic.integrations.autocad import AutoCadCoordinator, AutoCadRunner
 from dwgmagic.logger import LoggerFactory
 from dwgmagic.manifest import (
@@ -69,7 +70,7 @@ from dwgmagic.trusted_folder import (
 from dwgmagic.ui.progress import ProgressEvent, QueueProgressListener
 from dwgmagic.update import check_for_update, launch_updater
 
-ctk.set_default_color_theme("blue")
+theme.apply_ctk_theme()
 
 #: Share of the progress bar owned by the AutoCAD stage. It is ~95% of a real
 #: run's wall clock; weighting it as one stage of four made the bar meaningless.
@@ -192,9 +193,10 @@ class GuiApplication(_RootWindow):
         self.cpu_count = os.cpu_count() or 4
         self._options_window: ctk.CTkToplevel | None = None
 
-        self.title(f"DWGMAGIC v{dwgmagic.__version__}")
+        self.title(f"DWGMAGIC v{dwgmagic.__version__} — TECTONICA")
         self.geometry(self.gui_state.geometry)
         self.minsize(1040, 720)
+        self._apply_window_icon()
 
         # Layout first: the menu's recent list refreshes the views it feeds.
         self._build_layout()
@@ -293,7 +295,13 @@ class GuiApplication(_RootWindow):
             on_manual_merge=self._start_manual_merge,
         )
 
-        self.tabview = ctk.CTkTabview(self)
+        self.tabview = ctk.CTkTabview(
+            self,
+            corner_radius=2,
+            border_width=1,
+            border_color=theme.pair("border"),
+            fg_color=theme.pair("surface.raised"),
+        )
         for tab in ("Work", "Logs", "History", "Queue"):
             self.tabview.add(tab)
             self.tabview.tab(tab).grid_columnconfigure(0, weight=1)
@@ -302,15 +310,15 @@ class GuiApplication(_RootWindow):
         self.work_view = WorkView(
             self.tabview.tab("Work"), job_log_resolver=self._job_log_path
         )
-        self.work_view.grid(row=0, column=0, sticky="nsew", padx=6, pady=6)
+        self.work_view.grid(row=0, column=0, sticky="nsew", padx=8, pady=8)
 
         self.logs_view = LogsView(
             self.tabview.tab("Logs"), run_log_resolver=self._run_log_path
         )
-        self.logs_view.grid(row=0, column=0, sticky="nsew", padx=6, pady=6)
+        self.logs_view.grid(row=0, column=0, sticky="nsew", padx=8, pady=8)
 
         self.history_view = HistoryView(self.tabview.tab("History"))
-        self.history_view.grid(row=0, column=0, sticky="nsew", padx=6, pady=6)
+        self.history_view.grid(row=0, column=0, sticky="nsew", padx=8, pady=8)
 
         self.queue_view = QueueView(
             self.tabview.tab("Queue"),
@@ -319,7 +327,7 @@ class GuiApplication(_RootWindow):
             on_stop_queue=self._stop_queue,
             on_open_project=self._open_from_queue,
         )
-        self.queue_view.grid(row=0, column=0, sticky="nsew", padx=6, pady=6)
+        self.queue_view.grid(row=0, column=0, sticky="nsew", padx=8, pady=8)
 
         self.empty_state = EmptyState(
             self,
@@ -329,27 +337,69 @@ class GuiApplication(_RootWindow):
         )
         self.empty_state.set_recent(self.gui_state.recent_projects)
 
-        # Appearance control lives in the bottom strip now that the sidebar is gone.
-        footer = ctk.CTkFrame(self, fg_color="transparent")
-        footer.grid(row=4, column=0, sticky="ew", padx=14, pady=(0, 8))
-        footer.grid_columnconfigure(0, weight=1)
+        # Branded footer strip (letterhead-inspired: hairline rule, wordmark + domain left, controls right).
+        Divider(self, role="border").grid(row=4, column=0, sticky="ew")
+        footer = ctk.CTkFrame(self, corner_radius=0, fg_color=theme.pair("surface.raised"))
+        footer.grid(row=5, column=0, sticky="ew")
+        footer.grid_columnconfigure(1, weight=1)
+
+        footer_left = ctk.CTkFrame(footer, fg_color="transparent")
+        footer_left.grid(row=0, column=0, sticky="w", padx=18, pady=8)
+        self.footer_brand = BrandMark(
+            footer_left,
+            light_asset="wordmark-black.png",
+            dark_asset="wordmark-white.png",
+            bg_role="surface.raised",
+            fallback_text="TECTONICA",
+        )
+        self.footer_brand.pack(side="left")
+        footer_link = ctk.CTkLabel(
+            footer_left,
+            text="tectonica-b.com",
+            font=theme.font(10),
+            text_color=theme.pair("text.muted"),
+            cursor="hand2",
+        )
+        footer_link.pack(side="left", padx=(10, 0))
+        footer_link.bind("<Button-1>", lambda _e: webbrowser.open("https://tectonica-b.com"))
+
+        footer_right = ctk.CTkFrame(footer, fg_color="transparent")
+        footer_right.grid(row=0, column=2, sticky="e", padx=18, pady=6)
         self.update_button = ctk.CTkButton(
-            footer,
+            footer_right,
             text="Update available",
-            width=150,
-            height=28,
+            width=140,
+            height=26,
+            corner_radius=2,
+            font=theme.font(11, weight="bold"),
             fg_color=theme.pair("warning"),
             hover_color=theme.pair("warning.hover"),
+            text_color=("#FFFFFF", "#FFFFFF"),
             command=self._show_update_dialog,
         )
         self.appearance_menu = ctk.CTkOptionMenu(
-            footer, values=["System", "Light", "Dark"], width=110,
+            footer_right,
+            values=["System", "Light", "Dark"],
+            width=104,
+            height=26,
+            corner_radius=2,
+            font=theme.font(11),
             command=self._change_appearance_mode,
         )
         self.appearance_menu.set(self.gui_state.appearance)
         self.appearance_menu.grid(row=0, column=1, sticky="e")
 
         self._show_empty_state(True)
+
+    def _apply_window_icon(self) -> None:
+        icon_path = theme.asset_path("monogram-black.png")
+        if not icon_path.is_file():
+            return
+        try:
+            self._icon_image = tk.PhotoImage(file=str(icon_path))
+            self.iconphoto(True, self._icon_image)
+        except tk.TclError:  # pragma: no cover
+            pass
 
     def _bind_shortcuts(self) -> None:
         self.bind("<Control-o>", lambda _e: self._choose_project())
@@ -410,6 +460,9 @@ class GuiApplication(_RootWindow):
         self.after(50, self._apply_non_ctk_theme)
 
     def _apply_non_ctk_theme(self) -> None:
+        self.project_bar.apply_theme()
+        self.empty_state.apply_theme()
+        self.footer_brand.apply_theme()
         self.work_view.apply_theme()
         self.logs_view.apply_theme()
         self.history_view.apply_theme()
@@ -1028,7 +1081,7 @@ class GuiApplication(_RootWindow):
         elif kind == "update_available":
             self._update_info = payload
             self.update_button.configure(text=f"Update to v{payload.get('latest', '?')}")
-            self.update_button.grid(row=0, column=0, sticky="w")
+            self.update_button.grid(row=0, column=0, sticky="e", padx=(0, 8))
             self._append_log(
                 f"Update available: v{payload.get('current')} → v{payload.get('latest')}"
             )
@@ -1172,12 +1225,103 @@ class GuiApplication(_RootWindow):
             messagebox.showinfo("Crash log", f"No crash log yet.\n\nIt would be written to:\n{path}")
 
     def _show_about(self) -> None:
-        messagebox.showinfo(
-            "About DWGMAGIC",
-            f"DWGMAGIC v{dwgmagic.__version__}\n"
-            "TECTONICA — Dimitar Baldzhiev\n\n"
-            f"Application folder:\n{APP_ROOT}",
+        dialog = ctk.CTkToplevel(self)
+        dialog.title("About DWGMAGIC")
+        dialog.geometry("440x310")
+        dialog.resizable(False, False)
+        dialog.transient(self)
+        dialog.grab_set()
+
+        card = ctk.CTkFrame(
+            dialog,
+            fg_color=theme.pair("surface.raised"),
+            border_width=1,
+            border_color=theme.pair("border"),
+            corner_radius=2,
         )
+        card.pack(fill="both", expand=True, padx=16, pady=16)
+
+        mark = BrandMark(
+            card,
+            light_asset="lockup-stacked-black.png",
+            dark_asset="lockup-stacked-white.png",
+            bg_role="surface.raised",
+            fallback_text="studio TECTONICA",
+        )
+        mark.pack(anchor="w", padx=20, pady=(20, 12))
+
+        Divider(card, role="border").pack(fill="x", padx=20, pady=(0, 12))
+
+        ctk.CTkLabel(
+            card,
+            text=f"DWGMAGIC  v{dwgmagic.__version__}",
+            font=theme.font(14, weight="bold"),
+            anchor="w",
+        ).pack(fill="x", padx=20)
+        ctk.CTkLabel(
+            card,
+            text="„Тектоника–Б“ ЕООД · арх. Димитър Балджиев",
+            font=theme.font(11),
+            text_color=theme.pair("text.muted"),
+            anchor="w",
+        ).pack(fill="x", padx=20, pady=(2, 8))
+
+        site_link = ctk.CTkLabel(
+            card,
+            text="tectonica-b.com  ·  contact@tectonica-b.com",
+            font=theme.font(11),
+            text_color=theme.pair("info"),
+            anchor="w",
+            cursor="hand2",
+        )
+        site_link.pack(fill="x", padx=20, pady=(0, 12))
+        site_link.bind("<Button-1>", lambda _e: webbrowser.open("https://tectonica-b.com"))
+
+        ctk.CTkLabel(
+            card,
+            text="APPLICATION FOLDER",
+            font=theme.font(9, weight="bold"),
+            text_color=theme.pair("text.muted"),
+            anchor="w",
+        ).pack(fill="x", padx=20)
+        ctk.CTkLabel(
+            card,
+            text=str(APP_ROOT),
+            font=(theme.MONO_FAMILY, 10),
+            text_color=theme.pair("text.muted"),
+            anchor="w",
+            wraplength=360,
+            justify="left",
+        ).pack(fill="x", padx=20, pady=(2, 14))
+
+        footer = ctk.CTkFrame(card, fg_color="transparent")
+        footer.pack(fill="x", padx=20, pady=(0, 16))
+        ctk.CTkButton(
+            footer,
+            text="Copy path",
+            width=90,
+            height=28,
+            corner_radius=2,
+            font=theme.font(11),
+            fg_color="transparent",
+            border_width=1,
+            border_color=theme.pair("border"),
+            text_color=theme.pair("text"),
+            hover_color=theme.pair("surface.sunken"),
+            command=lambda: copy_to_clipboard(dialog, str(APP_ROOT)),
+        ).pack(side="left")
+        ctk.CTkButton(
+            footer,
+            text="Close",
+            width=84,
+            height=28,
+            corner_radius=2,
+            font=theme.font(11, weight="bold"),
+            fg_color=theme.pair("accent"),
+            hover_color=theme.pair("accent.hover"),
+            text_color=theme.pair("accent.text"),
+            command=dialog.destroy,
+        ).pack(side="right")
 
     def _show_options(self) -> None:
         """Per-run options. Persisted per machine in GuiState."""
@@ -1210,12 +1354,14 @@ class GuiApplication(_RootWindow):
 
         # Parallel workers
         ctk.CTkLabel(
-            body, text="Parallel AutoCAD jobs", font=ctk.CTkFont(size=12, weight="bold")
+            body, text="PARALLEL AUTOCAD JOBS", font=theme.font(10, weight="bold"),
+            text_color=theme.pair("text.muted"),
         ).pack(anchor="w", pady=(0, 4))
         worker_row = ctk.CTkFrame(body, fg_color="transparent")
         worker_row.pack(fill="x", pady=(0, 10))
         menu = ctk.CTkOptionMenu(
-            worker_row, values=[str(i) for i in range(1, self.cpu_count + 1)], width=100
+            worker_row, values=[str(i) for i in range(1, self.cpu_count + 1)], width=100,
+            corner_radius=2, font=theme.font(11),
         )
         default_workers = max(1, min(self._default_workers(), self.cpu_count))
         menu.set(str(self._effective_workers()))
@@ -1223,7 +1369,7 @@ class GuiApplication(_RootWindow):
         ctk.CTkLabel(
             worker_row,
             text=f"{self.cpu_count} CPUs available · default {default_workers}",
-            font=ctk.CTkFont(size=11),
+            font=theme.font(11),
             text_color=theme.pair("text.muted"),
         ).pack(side="left", padx=(10, 0))
 
@@ -1233,6 +1379,7 @@ class GuiApplication(_RootWindow):
             body,
             text="Fix spot elevations (FixSpotElevations.lsp)",
             variable=fix_spot_var,
+            font=theme.font(11),
         ).pack(anchor="w", pady=4)
 
         xref_xplode_var = tk.BooleanVar(value=effective.xref_xplode_toggle)
@@ -1240,6 +1387,7 @@ class GuiApplication(_RootWindow):
             body,
             text="Explode bound xrefs with tecBXT",
             variable=xref_xplode_var,
+            font=theme.font(11),
         ).pack(anchor="w", pady=4)
 
         continue_var = tk.BooleanVar(value=effective.continue_on_error)
@@ -1247,25 +1395,33 @@ class GuiApplication(_RootWindow):
             body,
             text="Continue on error (keep running remaining jobs)",
             variable=continue_var,
+            font=theme.font(11),
         ).pack(anchor="w", pady=(4, 12))
+
+        Divider(body, role="border").pack(fill="x", pady=(0, 10))
 
         # Job timeout
         ctk.CTkLabel(
-            body, text="Per-job timeout (seconds)", font=ctk.CTkFont(size=12, weight="bold")
+            body, text="PER-JOB TIMEOUT (SECONDS)", font=theme.font(10, weight="bold"),
+            text_color=theme.pair("text.muted"),
         ).pack(anchor="w", pady=(0, 4))
-        timeout_entry = ctk.CTkEntry(body, width=140)
+        timeout_entry = ctk.CTkEntry(body, width=140, corner_radius=2, font=theme.font(11))
         timeout_entry.insert(0, str(int(effective.job_timeout)))
         timeout_entry.pack(anchor="w", pady=(0, 12))
 
         # Custom AutoCAD path
         ctk.CTkLabel(
             body,
-            text="AutoCAD console override (optional)",
-            font=ctk.CTkFont(size=12, weight="bold"),
+            text="AUTOCAD CONSOLE OVERRIDE (OPTIONAL)",
+            font=theme.font(10, weight="bold"),
+            text_color=theme.pair("text.muted"),
         ).pack(anchor="w", pady=(0, 4))
         acad_row = ctk.CTkFrame(body, fg_color="transparent")
         acad_row.pack(fill="x", pady=(0, 4))
-        acad_entry = ctk.CTkEntry(acad_row, placeholder_text="Auto-detect accoreconsole.exe")
+        acad_entry = ctk.CTkEntry(
+            acad_row, placeholder_text="Auto-detect accoreconsole.exe",
+            corner_radius=2, font=theme.font(11),
+        )
         if effective.autocad_executable:
             acad_entry.insert(0, str(effective.autocad_executable))
         acad_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
@@ -1280,14 +1436,22 @@ class GuiApplication(_RootWindow):
                 acad_entry.delete(0, tk.END)
                 acad_entry.insert(0, chosen)
 
-        ctk.CTkButton(acad_row, text="Browse…", width=80, command=_browse_acad).pack(side="left")
+        ctk.CTkButton(
+            acad_row, text="Browse…", width=80, corner_radius=2, font=theme.font(11),
+            fg_color="transparent", border_width=1, border_color=theme.pair("border"),
+            text_color=theme.pair("text"), hover_color=theme.pair("surface.sunken"),
+            command=_browse_acad,
+        ).pack(side="left")
+
+        Divider(body, role="border").pack(fill="x", pady=(10, 10))
 
         # Post-merge DWG format & spot-elevation marker (C6)
         ctk.CTkLabel(
             body,
-            text="DWG output format & spot-elevation marker",
-            font=ctk.CTkFont(size=12, weight="bold"),
-        ).pack(anchor="w", pady=(10, 4))
+            text="DWG OUTPUT FORMAT & SPOT-ELEVATION MARKER",
+            font=theme.font(10, weight="bold"),
+            text_color=theme.pair("text.muted"),
+        ).pack(anchor="w", pady=(0, 4))
         fmt_grid = ctk.CTkFrame(body, fg_color="transparent")
         fmt_grid.pack(fill="x", pady=(0, 8))
         fmt_grid.grid_columnconfigure(1, weight=1)
@@ -1406,6 +1570,8 @@ class GuiApplication(_RootWindow):
             footer,
             text="Reset defaults",
             width=110,
+            corner_radius=2,
+            font=theme.font(11),
             fg_color="transparent",
             border_width=1,
             border_color=theme.pair("border"),
@@ -1413,11 +1579,23 @@ class GuiApplication(_RootWindow):
             hover_color=theme.pair("surface.sunken"),
             command=_reset_defaults,
         ).pack(side="left")
-        ctk.CTkButton(footer, text="Save", command=_save, width=90).pack(side="right")
+        ctk.CTkButton(
+            footer,
+            text="Save",
+            command=_save,
+            width=90,
+            corner_radius=2,
+            font=theme.font(11, weight="bold"),
+            fg_color=theme.pair("accent"),
+            hover_color=theme.pair("accent.hover"),
+            text_color=theme.pair("accent.text"),
+        ).pack(side="right")
         ctk.CTkButton(
             footer,
             text="Cancel",
             width=80,
+            corner_radius=2,
+            font=theme.font(11),
             fg_color="transparent",
             border_width=1,
             border_color=theme.pair("border"),
@@ -1612,18 +1790,18 @@ class GuiApplication(_RootWindow):
         ctk.CTkLabel(
             dialog,
             text=f"DWGMAGIC v{current} → v{latest}",
-            font=ctk.CTkFont(size=15, weight="bold"),
+            font=theme.font(15, weight="bold"),
             anchor="w",
         ).pack(fill="x", padx=18, pady=(16, 4))
         ctk.CTkLabel(
             dialog,
-            text="Release notes:",
-            font=ctk.CTkFont(size=11),
+            text="RELEASE NOTES",
+            font=theme.font(10, weight="bold"),
             text_color=theme.pair("text.muted"),
             anchor="w",
         ).pack(fill="x", padx=18, pady=(0, 6))
 
-        box = ctk.CTkTextbox(dialog, wrap="word", font=("Segoe UI", 11))
+        box = ctk.CTkTextbox(dialog, wrap="word", font=theme.font(11))
         box.pack(fill="both", expand=True, padx=18, pady=(0, 12))
         box.insert("1.0", notes)
         box.configure(state="disabled")
@@ -1638,6 +1816,8 @@ class GuiApplication(_RootWindow):
             footer,
             text="View on GitHub",
             width=120,
+            corner_radius=2,
+            font=theme.font(11),
             fg_color="transparent",
             border_width=1,
             border_color=theme.pair("border"),
@@ -1649,14 +1829,19 @@ class GuiApplication(_RootWindow):
             footer,
             text="Install update" if package_url else "Open download",
             width=120,
+            corner_radius=2,
+            font=theme.font(11, weight="bold"),
             fg_color=theme.pair("success"),
             hover_color=theme.pair("success.hover"),
+            text_color=("#FFFFFF", "#FFFFFF"),
             command=_confirm,
         ).pack(side="right")
         ctk.CTkButton(
             footer,
             text="Cancel",
             width=80,
+            corner_radius=2,
+            font=theme.font(11),
             fg_color="transparent",
             border_width=1,
             border_color=theme.pair("border"),

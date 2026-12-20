@@ -46,23 +46,30 @@ class LogsView(ctk.CTkFrame):
 
         self.level_menu = ctk.CTkOptionMenu(
             bar, values=[level.capitalize() for level in _LEVELS], width=110,
+            height=28,
+            corner_radius=2,
+            font=theme.font(11),
             command=self._on_level,
         )
         self.level_menu.set("All")
         self.level_menu.grid(row=0, column=0, padx=(0, 8))
 
-        self.search = ctk.CTkEntry(bar, placeholder_text="Search…", width=220)
+        self.search = ctk.CTkEntry(
+            bar, placeholder_text="Search…", width=220, height=28, corner_radius=2, font=theme.font(11)
+        )
         self.search.grid(row=0, column=1, padx=(0, 8))
         self.search.bind("<KeyRelease>", self._on_search)
 
         self.autoscroll_box = ctk.CTkCheckBox(
-            bar, text="Autoscroll", command=self._on_autoscroll, width=90
+            bar, text="Autoscroll", command=self._on_autoscroll, width=90, font=theme.font(11)
         )
         self.autoscroll_box.select()
         self.autoscroll_box.grid(row=0, column=3, padx=(0, 8))
 
         ctk.CTkButton(
             bar, text="Open run.log", width=110, height=28,
+            corner_radius=2,
+            font=theme.font(11),
             fg_color="transparent", border_width=1,
             border_color=theme.pair("border"), text_color=theme.pair("text"),
             hover_color=theme.pair("surface.sunken"),
@@ -70,13 +77,15 @@ class LogsView(ctk.CTkFrame):
         ).grid(row=0, column=4, padx=(0, 6))
         ctk.CTkButton(
             bar, text="Copy", width=70, height=28,
+            corner_radius=2,
+            font=theme.font(11),
             fg_color="transparent", border_width=1,
             border_color=theme.pair("border"), text_color=theme.pair("text"),
             hover_color=theme.pair("surface.sunken"),
             command=self._copy,
         ).grid(row=0, column=5)
 
-        self.text = ctk.CTkTextbox(self, wrap="word", font=("Consolas", 11))
+        self.text = ctk.CTkTextbox(self, wrap="word", font=(theme.MONO_FAMILY, 11))
         self.text.grid(row=1, column=0, sticky="nsew")
         self.apply_theme()
         self.text.configure(state="disabled")

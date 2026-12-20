@@ -73,7 +73,10 @@ def _version_info(original_filename, description):
 
 # build_environment() resolves templates relative to dwgmagic.__file__, so they
 # must keep their package-relative location inside the bundle.
-datas = [("dwgmagic/templates", "dwgmagic/templates")]
+datas = [
+    ("dwgmagic/templates", "dwgmagic/templates"),
+    ("dwgmagic/gui/assets", "dwgmagic/gui/assets"),
+]
 datas += collect_data_files("customtkinter")  # bundled theme JSON + assets
 datas += collect_data_files("tkinterdnd2")  # native tkdnd binaries
 
